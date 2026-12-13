@@ -28,6 +28,8 @@ export type SendCampaign = {
   delayMs: number;
   createdAt: string;
   completedAt?: string;
+  /** When the next message is due, while the campaign waits between sends. */
+  nextSendAt?: string;
   status: CampaignStatus;
   results: MessageResult[];
 };

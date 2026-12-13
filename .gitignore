@@ -8,3 +8,5 @@ sessions/*
 npm-debug.log*
 .DS_Store
 *.tsbuildinfo
+
+*.yml

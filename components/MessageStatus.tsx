@@ -15,7 +15,13 @@ export function MessageStatus({ campaign }: { campaign: SendCampaign }) {
           <p className="text-xs font-bold uppercase tracking-[0.18em] text-emerald-700">Results</p>
           <h2 className="mt-2 text-2xl font-semibold">Message delivery</h2>
         </div>
-        <span className="text-sm text-slate-500">{campaign.status === "PROCESSING" ? "Sending sequentially…" : "Complete"}</span>
+        <span className="text-sm text-slate-500">
+          {campaign.status !== "PROCESSING"
+            ? "Complete"
+            : campaign.nextSendAt
+              ? `Next message at ${new Date(campaign.nextSendAt).toLocaleTimeString()}`
+              : "Sending one at a time…"}
+        </span>
       </div>
       <div className="mt-5 overflow-hidden rounded-xl border border-slate-100">
         {campaign.results.map((result) => (

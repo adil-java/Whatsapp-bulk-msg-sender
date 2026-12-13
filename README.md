@@ -31,4 +31,15 @@ The WhatsApp session is stored under `sessions/` and is ignored by Git. Scheduli
 
 If Puppeteer reports a missing Chrome framework after an interrupted install, remove its named version folder and matching ZIP from `~/.cache/puppeteer/chrome/`, then run `npx puppeteer browsers install chrome` again. Restart the development server after the browser install completes.
 
+## Sending safeguards
+
+All campaigns, including scheduled ones, share one sending queue, so two campaigns never send at the same time.
+
+- **Gap between messages:** at least the campaign delay (10 to 300 seconds, default 15), counted from when the previous message finished, plus up to 50% random extra.
+- **Rest after each batch:** after `BATCH_SIZE` messages (default 10), a random rest of `BATCH_PAUSE_SECONDS` to twice that (default 2 to 4 minutes).
+- **Daily limit:** at most `DAILY_MESSAGE_LIMIT` messages (default 100) in any rolling 24 hours. When it is reached, the rest of the campaign is marked failed with the time sending can resume. The count is kept in `sessions/send-history.json`, so it survives a restart.
+- **Consent:** every send or schedule requires confirming that all recipients agreed to receive the messages.
+
+These settings lower the chance of the account being restricted, but they do not make automated sending through WhatsApp Web allowed under WhatsApp's Terms of Service. For compliant business messaging, use the official WhatsApp Business Platform (Cloud API) with opted-in recipients and approved message templates.
+
 Use this demo only with recipients who expect and consent to the messages. It does not include bulk-send or restriction-bypass features.

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getMaxRecipients, parseMessageDelayMs } from "@/lib/config";
+import { getMaxRecipients, parseMessageDelayMs, requireConsent } from "@/lib/config";
 import { normalizeRecipientList } from "@/lib/recipients";
 import { parseFutureSchedule } from "@/lib/schedule-time";
 import { scheduler } from "@/lib/scheduler";
@@ -18,12 +18,14 @@ export async function POST(request: Request) {
       message?: unknown;
       scheduledAt?: unknown;
       delaySeconds?: unknown;
+      consentConfirmed?: unknown;
     };
 
     if (typeof body.message !== "string" || !body.message.trim()) {
       throw new Error("Message is required.");
     }
 
+    requireConsent(body.consentConfirmed);
     const recipients = normalizeRecipientList(body.recipients, getMaxRecipients());
     const delayMs = parseMessageDelayMs(body.delaySeconds);
     const scheduledAt = parseFutureSchedule(body.scheduledAt);

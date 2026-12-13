@@ -3,6 +3,8 @@ import "server-only";
 import type { Recipient, SendCampaign } from "@/lib/types";
 import { getMessageDelayMs } from "@/lib/config";
 import { personalizeMessage } from "@/lib/message-template";
+import { DailyLimitError } from "@/lib/send-pacer";
+import { sendPacer } from "@/lib/send-queue";
 import { whatsapp } from "@/lib/whatsapp";
 
 class CampaignService {
@@ -29,25 +31,41 @@ class CampaignService {
   }
 
   private async process(campaign: SendCampaign): Promise<void> {
+    const delayMs = campaign.delayMs || getMessageDelayMs();
+
     for (let index = 0; index < campaign.results.length; index += 1) {
       const result = campaign.results[index];
-      result.status = "SENDING";
       delete result.error;
 
       try {
-        const message = personalizeMessage(campaign.message, result.name);
-        await whatsapp.sendMessage(result.phone, message);
+        await sendPacer.run(
+          delayMs,
+          async () => {
+            delete campaign.nextSendAt;
+            result.status = "SENDING";
+            await whatsapp.sendMessage(result.phone, personalizeMessage(campaign.message, result.name));
+          },
+          (startsAt) => {
+            campaign.nextSendAt = startsAt.toISOString();
+          },
+        );
         result.status = "SENT";
       } catch (error) {
         result.status = "FAILED";
         result.error = error instanceof Error ? error.message : String(error);
-      }
 
-      if (index < campaign.results.length - 1) {
-        await new Promise((resolve) => setTimeout(resolve, campaign.delayMs || getMessageDelayMs()));
+        if (error instanceof DailyLimitError) {
+          // Stop here: everything left would hit the same limit.
+          for (const remaining of campaign.results.slice(index + 1)) {
+            remaining.status = "FAILED";
+            remaining.error = error.message;
+          }
+          break;
+        }
       }
     }
 
+    delete campaign.nextSendAt;
     campaign.status = "COMPLETED";
     campaign.completedAt = new Date().toISOString();
   }

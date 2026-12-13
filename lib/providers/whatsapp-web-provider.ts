@@ -13,6 +13,8 @@ export class WhatsAppWebProvider implements MessagingProvider {
   private qrDataUrl: string | null = null;
   private initialization: Promise<void> | null = null;
   private accountCountryCode = "";
+  /** Set while WhatsApp shows its newer /login/ page, which the library cannot read. */
+  private loginPageClient: Client | null = null;
 
   async connect(): Promise<void> {
     if (this.status === "CONNECTED" || this.initialization) return;
@@ -20,14 +22,19 @@ export class WhatsAppWebProvider implements MessagingProvider {
     this.status = "STARTING";
     this.error = undefined;
     this.qrDataUrl = null;
-    this.client = this.createClient();
+    const client = this.createClient();
+    this.client = client;
 
-    this.initialization = this.client.initialize().catch((error: unknown) => {
-      this.status = "ERROR";
-      this.error = this.errorMessage(error);
-      this.initialization = null;
-      this.client = null;
+    this.initialization = client.initialize().catch(async (error: unknown) => {
+      if (this.client === client && this.loginPageClient === client) {
+        // The library timed out waiting for internals that the /login/ page does not
+        // have. Keep the browser open: the QR is shown from the page itself, and the
+        // library takes over again when WhatsApp leaves the login page after the scan.
+        return;
+      }
+      await this.fail(client, this.errorMessage(error));
     });
+    this.watchLoginPage(client);
 
     // Initialization remains pending until WhatsApp authentication completes.
     // Do not await it here or the connect API would block before the QR is scanned.
@@ -37,6 +44,7 @@ export class WhatsAppWebProvider implements MessagingProvider {
     const client = this.client;
     this.client = null;
     this.initialization = null;
+    this.loginPageClient = null;
     this.qrDataUrl = null;
     this.accountCountryCode = "";
     this.error = undefined;
@@ -89,6 +97,9 @@ export class WhatsAppWebProvider implements MessagingProvider {
   private createClient(): Client {
     const client = new Client({
       authStrategy: new LocalAuth({ clientId: "demo", dataPath: "sessions" }),
+      // The first load of WhatsApp Web on a fresh profile can take longer than the
+      // library's 30-second default, which makes connect fail with a timeout.
+      authTimeoutMs: 120_000,
       puppeteer: {
         headless: true,
         args: ["--no-sandbox", "--disable-setuid-sandbox"],
@@ -116,6 +127,7 @@ export class WhatsAppWebProvider implements MessagingProvider {
       this.error = undefined;
       this.qrDataUrl = null;
       this.initialization = null;
+      this.loginPageClient = null;
       void client
         .getCountryCode(client.info.wid.user)
         .then((countryCode) => {
@@ -143,6 +155,71 @@ export class WhatsAppWebProvider implements MessagingProvider {
     });
 
     return client;
+  }
+
+  /**
+   * WhatsApp Web sometimes opens a newer login page at /login/ where the library
+   * never emits a QR code. Read the code from the page instead, as the QR element
+   * carries it in its data-ref attribute.
+   */
+  private watchLoginPage(client: Client): void {
+    let lastRef = "";
+    const timer = setInterval(async () => {
+      if (this.client !== client || (this.status !== "STARTING" && this.status !== "QR_REQUIRED")) {
+        clearInterval(timer);
+        return;
+      }
+      const page = client.pupPage;
+      if (!page) return;
+
+      let ref: string | null;
+      try {
+        ref = await page.evaluate(() =>
+          location.pathname.startsWith("/login")
+            ? (document.querySelector("div[data-ref]")?.getAttribute("data-ref") ?? "")
+            : null,
+        );
+      } catch {
+        return; // The page is navigating; check again on the next tick.
+      }
+      if (this.client !== client || ref === null) return;
+
+      if (!ref) {
+        if (lastRef) {
+          clearInterval(timer);
+          await this.fail(client, "The QR code expired. Click Retry connection for a new one.");
+        }
+        return;
+      }
+      if (ref === lastRef) return;
+
+      lastRef = ref;
+      this.loginPageClient = client;
+      try {
+        this.qrDataUrl = await QRCode.toDataURL(ref, { margin: 1, width: 320 });
+        this.status = "QR_REQUIRED";
+        this.error = undefined;
+      } catch (error) {
+        clearInterval(timer);
+        await this.fail(client, `Unable to render QR code: ${this.errorMessage(error)}`);
+      }
+    }, 2000);
+  }
+
+  /** Closes the headless browser, so it does not keep the session folder locked. */
+  private async fail(client: Client, message: string): Promise<void> {
+    try {
+      await client.destroy();
+    } catch {
+      // The browser may already be gone.
+    }
+    if (this.client !== client) return;
+    this.status = "ERROR";
+    this.error = message;
+    this.qrDataUrl = null;
+    this.initialization = null;
+    this.client = null;
+    this.loginPageClient = null;
   }
 
   private errorMessage(error: unknown): string {

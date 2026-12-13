@@ -2,6 +2,11 @@
 
 import { useRef, useState } from "react";
 import { RecipientInput } from "@/components/RecipientInput";
+import {
+  DEFAULT_MESSAGE_DELAY_SECONDS,
+  MAX_MESSAGE_DELAY_SECONDS,
+  MIN_MESSAGE_DELAY_SECONDS,
+} from "@/lib/config";
 import { RECIPIENT_NAME_TAG } from "@/lib/message-template";
 import { normalizePhoneNumber } from "@/lib/phone";
 import type { Recipient, SendCampaign, WhatsAppStatus } from "@/lib/types";
@@ -21,7 +26,12 @@ export function MessageForm({ connectionStatus, onCampaign, onScheduled }: Messa
   const [mode, setMode] = useState<"now" | "schedule">("now");
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
-  const [delaySeconds, setDelaySeconds] = useState(10);
+  const [delaySeconds, setDelaySeconds] = useState(DEFAULT_MESSAGE_DELAY_SECONDS);
+  const [consentConfirmed, setConsentConfirmed] = useState(false);
+  const delayIsValid =
+    Number.isInteger(delaySeconds) &&
+    delaySeconds >= MIN_MESSAGE_DELAY_SECONDS &&
+    delaySeconds <= MAX_MESSAGE_DELAY_SECONDS;
   const messageInputRef = useRef<HTMLTextAreaElement>(null);
   const hasInvalidImportedPhone = importedRecipients.some((recipient) => {
     try {
@@ -61,6 +71,7 @@ export function MessageForm({ connectionStatus, onCampaign, onScheduled }: Messa
             : recipients.split(/[\n,]+/).map((value) => value.trim()).filter(Boolean),
           message,
           delaySeconds,
+          consentConfirmed,
           ...(mode === "schedule" ? { scheduledAt: new Date(`${date}T${time}`).toISOString() } : {}),
         }),
       });
@@ -69,7 +80,7 @@ export function MessageForm({ connectionStatus, onCampaign, onScheduled }: Messa
       if (mode === "now") {
         const campaign = data as SendCampaign;
         onCampaign(campaign);
-        setFeedback("Campaign started. Messages are sent one at a time.");
+        setFeedback("Campaign started. Messages go out one at a time with randomized gaps.");
         void pollCampaign(campaign.id).catch((error: unknown) => {
           setFeedback(error instanceof Error ? error.message : String(error));
         });
@@ -137,8 +148,8 @@ export function MessageForm({ connectionStatus, onCampaign, onScheduled }: Messa
         <input
           id="message-delay"
           type="number"
-          min={1}
-          max={300}
+          min={MIN_MESSAGE_DELAY_SECONDS}
+          max={MAX_MESSAGE_DELAY_SECONDS}
           step={1}
           value={delaySeconds}
           disabled={sending}
@@ -147,7 +158,10 @@ export function MessageForm({ connectionStatus, onCampaign, onScheduled }: Messa
         />
         <span className="pr-3 text-sm text-slate-500">seconds</span>
       </div>
-      <p className="mt-1 text-xs text-slate-500">Fixed delay from 1 to 300 seconds for this campaign.</p>
+      <p className="mt-1 text-xs text-slate-500">
+        Minimum gap, {MIN_MESSAGE_DELAY_SECONDS} to {MAX_MESSAGE_DELAY_SECONDS} seconds. Each gap gets up to 50% random extra,
+        and a longer rest follows every batch.
+      </p>
       <fieldset className="mt-5">
         <legend className="text-sm font-semibold">Send option</legend>
         <div className="mt-2 flex gap-5 text-sm">
@@ -161,8 +175,18 @@ export function MessageForm({ connectionStatus, onCampaign, onScheduled }: Messa
           <label className="text-sm font-semibold">Time<input type="time" value={time} onChange={(event) => setTime(event.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 px-3 py-2.5 font-normal" /></label>
         </div>
       )}
+      <label className="mt-5 flex items-start gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={consentConfirmed}
+          disabled={sending}
+          onChange={(event) => setConsentConfirmed(event.target.checked)}
+          className="mt-0.5"
+        />
+        <span>Every recipient agreed to receive WhatsApp messages from me and can ask me to stop.</span>
+      </label>
       {feedback && <p className="mt-4 rounded-xl bg-slate-50 p-3 text-sm text-slate-700">{feedback}</p>}
-      <button onClick={() => void send()} disabled={sending || connectionStatus !== "CONNECTED" || !recipients.trim() || !message.trim() || hasInvalidImportedPhone || !Number.isInteger(delaySeconds) || delaySeconds < 1 || delaySeconds > 300} className="mt-5 w-full rounded-xl bg-slate-900 px-5 py-3 font-semibold text-white hover:bg-slate-800">{sending ? "Working…" : mode === "now" ? "Send now" : "Schedule message"}</button>
+      <button onClick={() => void send()} disabled={sending || connectionStatus !== "CONNECTED" || !recipients.trim() || !message.trim() || hasInvalidImportedPhone || !delayIsValid || !consentConfirmed} className="mt-5 w-full rounded-xl bg-slate-900 px-5 py-3 font-semibold text-white hover:bg-slate-800">{sending ? "Working…" : mode === "now" ? "Send now" : "Schedule message"}</button>
     </section>
   );
 }
