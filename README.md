@@ -1,17 +1,89 @@
-# WhatsApp Campaign
+<p align="center">
+  <img src="build/icon.png" alt="WhatsApp Campaign icon" width="96">
+</p>
 
-A local-only Next.js demo that connects through WhatsApp Web, sends sequential reminders to consenting recipients, and keeps campaign and schedule state in memory.
+<h1 align="center">WhatsApp Campaign</h1>
 
-## Run locally
+<p align="center">
+  A desktop app for Windows and macOS that sends personalised WhatsApp messages to a list of contacts,
+  one at a time, with safe pacing, scheduling and a daily limit.
+</p>
 
-1. Copy `.env.example` to `.env.local` and adjust the demo limits if needed.
-2. Run `npm install`.
-3. Run `npm run dev` and open `http://localhost:3000`.
-4. Select **Connect WhatsApp**, then scan the QR code from WhatsApp → Linked Devices.
+<p align="center">
+  <a href="https://github.com/adil-java/Whatsapp-bulk-msg-sender/releases/latest"><b>Download for Windows or macOS</b></a>
+  ·
+  <a href="#how-to-use-it">How to use it</a>
+  ·
+  <a href="#faq">FAQ</a>
+  ·
+  <a href="#run-or-build-from-source">Build from source</a>
+</p>
 
-## CSV recipients
+![WhatsApp Campaign: contacts, message and sending options](docs/screenshots/overview.png)
 
-Upload a Google Contacts CSV directly. The importer recognizes `Name` or combines `First Name`, `Middle Name`, and `Last Name`, then reads every `Phone <number> - Value` column. Other Google Contacts columns are safely ignored. It also accepts simple CSV files with `name` and `phone` columns; `number`, `mobile`, and `whatsapp` are supported aliases.
+WhatsApp Campaign links to your own WhatsApp account (the same way WhatsApp Web does) and sends a message to each contact on your list: appointment reminders, notices, follow-ups. Import contacts from a CSV or Google Contacts export, write the message once with `{recipient name}` in it, and the app sends each person their own copy with random gaps between messages. Everything runs on your computer; nothing is uploaded to a server.
+
+> [!IMPORTANT]
+> Send only to people who agreed to hear from you. WhatsApp does not allow automated messaging from personal accounts, and accounts that send unwanted messages get restricted or banned. The pacing and limits below lower that risk but cannot remove it. For business messaging at scale, use the official [WhatsApp Business Platform](https://business.whatsapp.com/products/business-platform).
+
+## Features
+
+- **Link with a QR code or a phone number code**, like WhatsApp Web. The login is kept, so you link once.
+- **Contacts from a CSV** (Google Contacts export or `name,phone` columns), or type numbers directly. Fix or remove numbers before sending.
+- **Personalised messages** with `{recipient name}`, plus an optional image sent with the message as its caption.
+- **Safe pacing:** a gap of 10–300 seconds between messages with random extra time, a longer rest after every batch, and a daily limit across all campaigns.
+- **Scheduling:** pick a date and time, and edit or cancel it before it starts.
+- **Campaign queue:** press Send while a campaign is still running and the new one waits its turn.
+- **Edit before sending:** change the message, fix a number or remove a contact for anything not sent yet, or cancel the rest.
+- **Live progress** for every campaign: sent, waiting, failed (with the reason) and removed.
+- **Private and local:** the app and its WhatsApp connection run only on your computer.
+
+> [!NOTE]
+> The campaign queue, editing before sending and the layout shown in these screenshots arrive in version 1.0.3. Version 1.0.2 has everything else.
+
+## Download
+
+Get the latest version from the **[Releases page](https://github.com/adil-java/Whatsapp-bulk-msg-sender/releases/latest)**, under **Assets**. (The "Source code" files there are the code, not the app.)
+
+| System | File | Requirements |
+| --- | --- | --- |
+| Windows 10 / 11 (64-bit) | `WhatsApp-Campaign-<version>-win-x64.exe` | Microsoft Edge (built in) or Google Chrome |
+| macOS 12 or newer | `WhatsApp-Campaign-<version>-mac-x64.dmg` | Google Chrome or Microsoft Edge. Intel build; runs on Apple Silicon through Rosetta |
+
+`SHA256SUMS.txt` lists the fingerprint of each file, so you can check your download.
+
+### Installing
+
+**Windows:** run the `.exe`. It installs for your user only and needs no admin rights. Because the app is not code-signed yet, Windows shows *"Windows protected your PC"*: click **More info → Run anyway**.
+
+**macOS:** open the `.dmg` and drag **WhatsApp Campaign** to **Applications**. The first time you open it, macOS blocks it because it is not signed: go to **System Settings → Privacy & Security** and click **Open Anyway**.
+
+## How to use it
+
+### 1. Link your WhatsApp
+
+Choose **QR code** or **Phone number code** and click **Connect WhatsApp**.
+
+| QR code | Phone number code |
+| --- | --- |
+| ![Linking with a QR code](docs/screenshots/connect-qr.png) | ![Linking with a phone number code](docs/screenshots/connect-code.png) |
+
+- **QR code:** on your phone open WhatsApp → **Linked devices** → **Link a device**, and scan the code.
+- **Phone number code:** enter your number with its country code. On your phone open **Linked devices** → **Link a device** → **Link with phone number instead**, and type the 8-character code.
+
+The app appears in your phone's Linked devices list as your browser and system, for example *Edge (Windows)*. To unlink, click **Disconnect & Log out** or remove it from the phone.
+
+### 2. Create a campaign
+
+![The three steps of a new campaign](docs/screenshots/new-campaign.png)
+
+1. **Recipients:** click **Upload CSV**, add contacts one by one, or switch to **Type numbers**. Numbers without a country code use your own account's country.
+2. **Message:** write the text. **Insert {recipient name}** puts each contact's name in their copy. You can add a JPG, PNG or WebP image up to 5 MB.
+3. **Sending:** set the gap between messages, choose **Send now** or **Schedule**, and confirm that everyone agreed to receive your messages.
+
+The button shows how many contacts the campaign has and about how long it will take. If the campaign is larger than what is left of today's limit, the app warns you first.
+
+CSV example:
 
 ```csv
 name,phone
@@ -19,46 +91,119 @@ Ali Khan,03001234567
 Sara Ahmed,+92 312-1234567
 ```
 
-CSV phone numbers are normalized and displayed in an editable **Imported contacts** table. Names and numbers can be corrected, removed, or added before sending. Add `{recipient name}` to the message to personalize each recipient's copy from the CSV name; the earlier `{{name}}` tag remains supported.
+The importer also reads Google Contacts exports (`First Name`, `Last Name`, `Phone 1 - Value`, …) and common spreadsheet formats such as `9.23001234567E+11`.
 
-Phone numbers from any country are accepted with or without a country code. The CSV importer removes visual formatting such as spaces, dashes, and parentheses, but does not add or require a country code.
+### 3. Follow the progress
 
-Common spreadsheet representations are accepted, including full-precision scientific notation (`9.23192900498E+11`), text formulas (`="+92…"`), apostrophe-prefixed text, and integer values ending in `.0`. Shortened scientific values such as `9.23313E+11` are rejected because the original trailing phone digits are no longer present and cannot be recovered safely.
+![Campaign progress with queued and sending campaigns](docs/screenshots/campaigns.png)
 
-When sending a local number, the app automatically tries the country calling code of the connected WhatsApp account. No country selection is required.
+Each campaign shows how many messages are sent, waiting, failed or removed, and when the next one goes out. While a message is still **waiting** you can:
 
-The WhatsApp session is stored under `sessions/` and is ignored by Git. Scheduling is deliberately in-memory: pending schedules disappear if the server stops.
+- **Edit message:** the new text goes to everyone not sent yet.
+- **Edit** a contact's name or number, or **Remove** them.
+- **Cancel remaining** to stop the rest of the campaign.
 
-If Puppeteer reports a missing Chrome framework after an interrupted install, remove its named version folder and matching ZIP from `~/.cache/puppeteer/chrome/`, then run `npx puppeteer browsers install chrome` again. Restart the development server after the browser install completes.
+A message that is already sending or sent cannot be changed. If you press **Send** while another campaign is running, the new one shows **QUEUED** and starts as soon as the earlier one finishes.
 
-## Sending safeguards
+### 4. Schedule for later
 
-All campaigns, including scheduled ones, share one sending queue, so two campaigns never send at the same time.
+![Scheduled campaigns](docs/screenshots/scheduled.png)
 
-- **Gap between messages:** at least the campaign delay (10 to 300 seconds, default 15), counted from when the previous message finished, plus up to 50% random extra.
-- **Rest after each batch:** after `BATCH_SIZE` messages (default 10), a random rest of `BATCH_PAUSE_SECONDS` to twice that (default 2 to 4 minutes).
-- **Daily limit:** at most `DAILY_MESSAGE_LIMIT` messages (default 100) in any rolling 24 hours. When it is reached, the rest of the campaign is marked failed with the time sending can resume. The count is kept in `sessions/send-history.json`, so it survives a restart.
-- **Consent:** every send or schedule requires confirming that all recipients agreed to receive the messages.
+Scheduled campaigns can be edited (message, date and time) or cancelled until they start. They go out only while the app is open, and the computer is kept awake while campaigns are sending or scheduled.
 
-These settings lower the chance of the account being restricted, but they do not make automated sending through WhatsApp Web allowed under WhatsApp's Terms of Service. For compliant business messaging, use the official WhatsApp Business Platform (Cloud API) with opted-in recipients and approved message templates.
+## Sending limits
 
-Use this demo only with recipients who expect and consent to the messages. It does not include bulk-send or restriction-bypass features.
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Gap between messages | 15 s (10–300) | Minimum wait after each message, plus up to 50% random extra. Set per campaign. |
+| `BATCH_SIZE` | 10 | Messages sent before a longer rest. |
+| `BATCH_PAUSE_SECONDS` | 120 | Length of that rest; the actual rest is randomly 1–2 times this. |
+| `DAILY_MESSAGE_LIMIT` | 100 | Most messages in any 24 hours, across all campaigns. |
+| `MAX_RECIPIENTS` | no limit | Optional cap on contacts per campaign. |
 
-## Desktop app (macOS and Windows)
+In the desktop app these live in `settings.json` in the app's data folder; restart the app after changing them.
 
-The desktop app runs the same app and its WhatsApp backend on your computer; nothing is hosted.
+- Windows: `%APPDATA%\whatsapp-campaign\settings.json`
+- macOS: `~/Library/Application Support/whatsapp-campaign/settings.json`
 
-- **Windows:** run `WhatsApp-Campaign-<version>-win-x64.exe`. It installs for your user only, with no admin rights. Google Chrome or Microsoft Edge must be installed.
-- **macOS (12 or newer):** open `WhatsApp-Campaign-<version>-mac-x64.dmg` and drag the app to Applications. Google Chrome or Microsoft Edge must be installed. The app is not code-signed: after the first blocked open, go to System Settings → Privacy & Security and click **Open Anyway**.
-- Link WhatsApp with a **QR code** or a **phone number code** (WhatsApp → Linked devices → Link with phone number instead).
-- Sending limits live in `settings.json` in the app's data folder (`%APPDATA%\whatsapp-campaign` on Windows, `~/Library/Application Support/whatsapp-campaign` on macOS).
+The daily limit is a rolling 24 hours, not a midnight reset: each message stops counting 24 hours after it was sent. The count is saved, so restarting the app does not reset it. When the limit is reached, the rest of the campaign is marked failed with the time sending can resume.
 
-Security: the backend listens only on `127.0.0.1` on a random port and accepts only the app's own window (a random key per launch, plus a Host check). The app refuses to start with debugging flags, Electron's run-as-node and inspector switches are disabled, links open only over https in your normal browser, and Chrome never receives the app's key.
+## FAQ
 
-Build it yourself:
+**Is my data sent anywhere?**
+No. Contacts, messages and the WhatsApp login stay on your computer. The app talks only to WhatsApp, through the same connection WhatsApp Web uses.
+
+**What happens when I close the app?**
+Your WhatsApp login and the daily count are kept. Campaign results, queued campaigns and schedules are cleared, and messages not sent yet will not go out. Keep the app open until your campaigns finish.
+
+**Why does a number fail with "not registered on WhatsApp"?**
+That number has no WhatsApp account, or it is missing its country code. Fix it in the contact list and send again.
+
+**Can I send more than 100 messages a day?**
+Yes, by raising `DAILY_MESSAGE_LIMIT`. Larger volumes from a personal account raise the risk of WhatsApp restricting it.
+
+**I cannot uninstall version 1.0.0 on Windows ("Installer integrity check has failed").**
+Install version 1.0.2 or newer over it, then uninstall normally from **Settings → Apps**.
+
+**Where is my data stored?**
+In `%APPDATA%\whatsapp-campaign` on Windows and `~/Library/Application Support/whatsapp-campaign` on macOS. Delete that folder after uninstalling to remove everything, including the WhatsApp login.
+
+## Privacy and security
+
+- The app's built-in server listens only on `127.0.0.1` on a random port. It accepts requests only from the app's own window, which carries a new random key on every launch, and it checks the Host header against DNS rebinding.
+- The app refuses to start with debugging flags. Electron's run-as-node, `NODE_OPTIONS` and inspector switches are turned off.
+- Links open only over https, in your normal browser. The app asks for no camera, microphone, location or notification permissions.
+- The browser that runs WhatsApp keeps its sandbox and never receives the app's key.
+- The web version (below) requires a password, uses signed, http-only session cookies, and limits login attempts.
+
+## Run or build from source
+
+Requirements: [Node.js](https://nodejs.org/) 20 or newer.
 
 ```bash
+git clone https://github.com/adil-java/Whatsapp-bulk-msg-sender.git
+cd Whatsapp-bulk-msg-sender
 npm install
-npm run desktop:package       # macOS
-npm run desktop:package:win   # Windows (can be built from macOS)
 ```
+
+**Web version** (in your browser): copy `.env.example` to `.env`, set `APP_PASSWORD` and a long random `AUTH_SECRET`, then:
+
+```bash
+npm run dev        # http://localhost:3000
+```
+
+**Desktop app:**
+
+```bash
+npm run desktop:build && npm run desktop   # run it
+npm run desktop:package                    # build the macOS .dmg
+npm run desktop:package:win                # build the Windows .exe (works from macOS too)
+```
+
+Installers are written to `dist-desktop/`.
+
+**Checks:**
+
+```bash
+npm run typecheck && npm run lint && npm test
+```
+
+### How it is built
+
+- [Next.js](https://nextjs.org/) and React for the interface and its API.
+- [whatsapp-web.js](https://github.com/pedroslopez/whatsapp-web.js), which drives WhatsApp Web in a hidden Chrome or Edge.
+- [Electron](https://www.electronjs.org/) and electron-builder for the desktop app and installers.
+
+| Folder | Contents |
+| --- | --- |
+| `app/` | Pages and API routes (`/api/send`, `/api/schedule`, `/api/whatsapp/*`) |
+| `components/` | Interface: connection, campaign form, campaign list, scheduled list |
+| `lib/` | Sending queue and pacing, campaigns, scheduler, CSV and phone parsing, WhatsApp provider |
+| `electron/` | Desktop app: starts the server, secures the window |
+| `build/` | App icon and Windows installer script |
+
+If Chrome fails to start in development after an interrupted install, delete the version folder in `~/.cache/puppeteer/chrome/` and run `npx puppeteer browsers install chrome`.
+
+## Disclaimer
+
+This project is not affiliated with, endorsed by or connected to WhatsApp or Meta. "WhatsApp" is a trademark of its owner. Use it at your own risk and in line with WhatsApp's terms and the messaging laws where you and your contacts live.
