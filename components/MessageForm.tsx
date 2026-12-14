@@ -7,6 +7,7 @@ import {
   MAX_MESSAGE_DELAY_SECONDS,
   MIN_MESSAGE_DELAY_SECONDS,
 } from "@/lib/config";
+import { ALLOWED_IMAGE_TYPES, MAX_IMAGE_BYTES, type ImageAttachment } from "@/lib/image-limits";
 import { RECIPIENT_NAME_TAG } from "@/lib/message-template";
 import { normalizePhoneNumber } from "@/lib/phone";
 import type { Recipient, SendCampaign, WhatsAppStatus } from "@/lib/types";
@@ -28,6 +29,8 @@ export function MessageForm({ connectionStatus, onCampaign, onScheduled }: Messa
   const [time, setTime] = useState("");
   const [delaySeconds, setDelaySeconds] = useState(DEFAULT_MESSAGE_DELAY_SECONDS);
   const [consentConfirmed, setConsentConfirmed] = useState(false);
+  const [image, setImage] = useState<(ImageAttachment & { previewUrl: string }) | null>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
   const delayIsValid =
     Number.isInteger(delaySeconds) &&
     delaySeconds >= MIN_MESSAGE_DELAY_SECONDS &&
@@ -41,6 +44,36 @@ export function MessageForm({ connectionStatus, onCampaign, onScheduled }: Messa
       return true;
     }
   });
+
+  function chooseImage(file: File | undefined) {
+    if (!file) return;
+    if (!ALLOWED_IMAGE_TYPES.includes(file.type as ImageAttachment["mimetype"])) {
+      setFeedback("Choose a JPG, PNG or WebP image.");
+      return;
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      setFeedback(`The image must be ${MAX_IMAGE_BYTES / 1024 / 1024} MB or smaller.`);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result);
+      setImage({
+        data: dataUrl.slice(dataUrl.indexOf(",") + 1),
+        mimetype: file.type as ImageAttachment["mimetype"],
+        filename: file.name,
+        previewUrl: dataUrl,
+      });
+      setFeedback(null);
+    };
+    reader.onerror = () => setFeedback("The image could not be read.");
+    reader.readAsDataURL(file);
+  }
+
+  function removeImage() {
+    setImage(null);
+    if (imageInputRef.current) imageInputRef.current.value = "";
+  }
 
   async function pollCampaign(id: string) {
     const response = await fetch(`/api/send/${id}`, { cache: "no-store" });
@@ -72,6 +105,7 @@ export function MessageForm({ connectionStatus, onCampaign, onScheduled }: Messa
           message,
           delaySeconds,
           consentConfirmed,
+          ...(image ? { image: { data: image.data, mimetype: image.mimetype, filename: image.filename } } : {}),
           ...(mode === "schedule" ? { scheduledAt: new Date(`${date}T${time}`).toISOString() } : {}),
         }),
       });
@@ -141,6 +175,38 @@ export function MessageForm({ connectionStatus, onCampaign, onScheduled }: Messa
       </div>
       <textarea ref={messageInputRef} id="message" value={message} onChange={(event) => setMessage(event.target.value)} rows={6} placeholder={`Hello ${RECIPIENT_NAME_TAG}, …`} className="mt-2 w-full resize-y rounded-xl border border-slate-200 px-4 py-3 outline-none focus:border-emerald-500" />
       <p className="mt-2 text-xs text-slate-500">The tag is replaced with each contact&apos;s name from the uploaded CSV.</p>
+      <p className="mt-5 text-sm font-semibold">Image (optional)</p>
+      {image ? (
+        <div className="mt-2 flex items-center gap-4 rounded-xl border border-slate-200 p-3">
+          {/* A local preview of the chosen file. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={image.previewUrl} alt="Chosen image" className="h-20 w-20 rounded-lg object-cover" />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold">{image.filename}</p>
+            <p className="text-xs text-slate-500">Sent with the message as its caption.</p>
+          </div>
+          <button
+            type="button"
+            disabled={sending}
+            onClick={removeImage}
+            className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold hover:bg-slate-50 disabled:opacity-50"
+          >
+            Remove
+          </button>
+        </div>
+      ) : (
+        <label className="mt-2 flex cursor-pointer items-center justify-center rounded-xl border border-dashed border-slate-300 px-4 py-4 text-sm text-slate-600 hover:border-emerald-500 hover:bg-emerald-50">
+          Choose an image (JPG, PNG or WebP, up to {MAX_IMAGE_BYTES / 1024 / 1024} MB)
+          <input
+            ref={imageInputRef}
+            type="file"
+            accept={ALLOWED_IMAGE_TYPES.join(",")}
+            disabled={sending}
+            onChange={(event) => chooseImage(event.target.files?.[0])}
+            className="sr-only"
+          />
+        </label>
+      )}
       <label className="mt-5 block text-sm font-semibold" htmlFor="message-delay">
         Delay between messages
       </label>
@@ -186,7 +252,7 @@ export function MessageForm({ connectionStatus, onCampaign, onScheduled }: Messa
         <span>Every recipient agreed to receive WhatsApp messages from me and can ask me to stop.</span>
       </label>
       {feedback && <p className="mt-4 rounded-xl bg-slate-50 p-3 text-sm text-slate-700">{feedback}</p>}
-      <button onClick={() => void send()} disabled={sending || connectionStatus !== "CONNECTED" || !recipients.trim() || !message.trim() || hasInvalidImportedPhone || !delayIsValid || !consentConfirmed} className="mt-5 w-full rounded-xl bg-slate-900 px-5 py-3 font-semibold text-white hover:bg-slate-800">{sending ? "Working…" : mode === "now" ? "Send now" : "Schedule message"}</button>
+      <button onClick={() => void send()} disabled={sending || connectionStatus !== "CONNECTED" || !recipients.trim() || (!message.trim() && !image) || hasInvalidImportedPhone || !delayIsValid || !consentConfirmed} className="mt-5 w-full rounded-xl bg-slate-900 px-5 py-3 font-semibold text-white hover:bg-slate-800">{sending ? "Working…" : mode === "now" ? "Send now" : "Schedule message"}</button>
     </section>
   );
 }

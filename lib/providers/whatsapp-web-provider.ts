@@ -1,10 +1,18 @@
 import "server-only";
 
+import { existsSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import QRCode from "qrcode";
-import { Client, LocalAuth } from "whatsapp-web.js";
+import { Client, LocalAuth, MessageMedia } from "whatsapp-web.js";
+import type { ImageAttachment } from "@/lib/image-limits";
 import type { MessagingProvider } from "@/lib/providers/messaging-provider";
 import { recipientNumberCandidates } from "@/lib/recipient-candidates";
 import type { ConnectionSnapshot, WhatsAppStatus } from "@/lib/types";
+
+const SESSION_DATA_PATH = "sessions";
+const SESSION_CLIENT_ID = "demo";
+// Present while a WhatsApp account is linked, so the app can reconnect after a restart.
+const LINKED_MARKER = path.join(process.cwd(), SESSION_DATA_PATH, "linked");
 
 export class WhatsAppWebProvider implements MessagingProvider {
   private client: Client | null = null;
@@ -15,6 +23,17 @@ export class WhatsAppWebProvider implements MessagingProvider {
   private accountCountryCode = "";
   /** Set while WhatsApp shows its newer /login/ page, which the library cannot read. */
   private loginPageClient: Client | null = null;
+  private resumeAttempted = false;
+
+  /**
+   * Reconnects in the background when an account was linked before the server
+   * restarted. The saved login is reused, so no QR scan is needed.
+   */
+  resumeIfLinked(): void {
+    if (this.resumeAttempted || this.status !== "DISCONNECTED" || !existsSync(LINKED_MARKER)) return;
+    this.resumeAttempted = true;
+    void this.connect();
+  }
 
   async connect(): Promise<void> {
     if (this.status === "CONNECTED" || this.initialization) return;
@@ -22,6 +41,7 @@ export class WhatsAppWebProvider implements MessagingProvider {
     this.status = "STARTING";
     this.error = undefined;
     this.qrDataUrl = null;
+    this.clearRestoredTabs();
     const client = this.createClient();
     this.client = client;
 
@@ -45,6 +65,7 @@ export class WhatsAppWebProvider implements MessagingProvider {
     this.client = null;
     this.initialization = null;
     this.loginPageClient = null;
+    this.setLinked(false);
     this.qrDataUrl = null;
     this.accountCountryCode = "";
     this.error = undefined;
@@ -69,7 +90,7 @@ export class WhatsAppWebProvider implements MessagingProvider {
     return this.qrDataUrl;
   }
 
-  async sendMessage(phone: string, message: string): Promise<void> {
+  async sendMessage(phone: string, message: string, image?: ImageAttachment): Promise<void> {
     if (this.status !== "CONNECTED" || !this.client) {
       throw new Error("WhatsApp is not connected.");
     }
@@ -83,7 +104,13 @@ export class WhatsAppWebProvider implements MessagingProvider {
     }
 
     try {
-      await client.sendMessage(recipientId, message);
+      if (image) {
+        // The text goes out as the image's caption, in one WhatsApp message.
+        const media = new MessageMedia(image.mimetype, image.data, image.filename);
+        await client.sendMessage(recipientId, media, message ? { caption: message } : undefined);
+      } else {
+        await client.sendMessage(recipientId, message);
+      }
     } catch (error) {
       if (this.isTransientFrameError(error)) {
         throw new Error(
@@ -96,13 +123,23 @@ export class WhatsAppWebProvider implements MessagingProvider {
 
   private createClient(): Client {
     const client = new Client({
-      authStrategy: new LocalAuth({ clientId: "demo", dataPath: "sessions" }),
+      authStrategy: new LocalAuth({ clientId: SESSION_CLIENT_ID, dataPath: SESSION_DATA_PATH }),
       // The first load of WhatsApp Web on a fresh profile can take longer than the
       // library's 30-second default, which makes connect fail with a timeout.
       authTimeoutMs: 120_000,
       puppeteer: {
         headless: true,
-        args: ["--no-sandbox", "--disable-setuid-sandbox"],
+        args: [
+          "--no-sandbox",
+          "--disable-setuid-sandbox",
+          "--hide-crash-restore-bubble",
+          // Skip Chrome features WhatsApp Web does not need, so it starts faster.
+          "--no-first-run",
+          "--no-default-browser-check",
+          "--disable-extensions",
+          "--disable-gpu",
+          "--disable-dev-shm-usage",
+        ],
       },
     });
 
@@ -128,6 +165,7 @@ export class WhatsAppWebProvider implements MessagingProvider {
       this.qrDataUrl = null;
       this.initialization = null;
       this.loginPageClient = null;
+      this.setLinked(true);
       void client
         .getCountryCode(client.info.wid.user)
         .then((countryCode) => {
@@ -146,6 +184,8 @@ export class WhatsAppWebProvider implements MessagingProvider {
     });
 
     client.on("disconnected", (reason) => {
+      // WhatsApp ended the link (for example from the phone), so the saved login is gone.
+      if (String(reason) === "LOGOUT") this.setLinked(false);
       this.status = "DISCONNECTED";
       this.error = `WhatsApp disconnected: ${String(reason)}`;
       this.qrDataUrl = null;
@@ -171,6 +211,12 @@ export class WhatsAppWebProvider implements MessagingProvider {
       }
       const page = client.pupPage;
       if (!page) return;
+
+      try {
+        await this.closeExtraWhatsAppTabs(client);
+      } catch {
+        // Tabs can close or navigate while we look at them.
+      }
 
       let ref: string | null;
       try {
@@ -203,7 +249,53 @@ export class WhatsAppWebProvider implements MessagingProvider {
         clearInterval(timer);
         await this.fail(client, `Unable to render QR code: ${this.errorMessage(error)}`);
       }
-    }, 2000);
+    }, 1000);
+  }
+
+  /**
+   * Chrome reopens the tabs of a profile that was not closed cleanly. Old WhatsApp
+   * tabs then block the new one with "WhatsApp is open in another window", and no
+   * QR code appears. The saved tabs hold no WhatsApp login data.
+   */
+  private clearRestoredTabs(): void {
+    try {
+      rmSync(
+        path.join(process.cwd(), SESSION_DATA_PATH, `session-${SESSION_CLIENT_ID}`, "Default", "Sessions"),
+        { recursive: true, force: true },
+      );
+    } catch {
+      // Nothing to clear.
+    }
+  }
+
+  /** Keeps a single WhatsApp tab, and takes over if WhatsApp says another one is active. */
+  private async closeExtraWhatsAppTabs(client: Client): Promise<void> {
+    const page = client.pupPage;
+    const browser = client.pupBrowser;
+    if (!page || !browser) return;
+
+    for (const other of await browser.pages()) {
+      if (other !== page && other.url().startsWith("https://web.whatsapp.com")) {
+        await other.close().catch(() => undefined);
+      }
+    }
+
+    await page.evaluate(() => {
+      if (!document.body?.innerText.includes("open in another window")) return;
+      const useHere = [...document.querySelectorAll<HTMLElement>("button, [role=button]")].find(
+        (element) => element.innerText.trim() === "Use here",
+      );
+      useHere?.click();
+    });
+  }
+
+  private setLinked(linked: boolean): void {
+    try {
+      if (linked) writeFileSync(LINKED_MARKER, new Date().toISOString());
+      else rmSync(LINKED_MARKER, { force: true });
+    } catch {
+      // Only affects reconnecting after a restart.
+    }
   }
 
   /** Closes the headless browser, so it does not keep the session folder locked. */

@@ -2,30 +2,36 @@ import "server-only";
 
 import { campaigns } from "@/lib/campaigns";
 import { getMessageDelayMs } from "@/lib/config";
+import type { ImageAttachment } from "@/lib/image-limits";
 import type { Recipient, ScheduledCampaign } from "@/lib/types";
 
 class Scheduler {
   private static readonly MAX_TIMEOUT_MS = 2_147_483_647;
   private schedules = new Map<string, ScheduledCampaign>();
   private timers = new Map<string, NodeJS.Timeout>();
+  // Kept apart from the entries, so listing schedules does not copy images.
+  private images = new Map<string, ImageAttachment>();
 
   schedule(
     recipients: Recipient[],
     message: string,
     scheduledAt: Date,
     delayMs: number,
+    image?: ImageAttachment,
   ): ScheduledCampaign {
     const entry: ScheduledCampaign = {
       id: crypto.randomUUID(),
       recipients,
       message,
       delayMs,
+      ...(image ? { imageName: image.filename } : {}),
       scheduledAt: scheduledAt.toISOString(),
       createdAt: new Date().toISOString(),
       status: "SCHEDULED",
     };
 
     this.schedules.set(entry.id, entry);
+    if (image) this.images.set(entry.id, image);
     this.arm(entry.id);
     return structuredClone(entry);
   }
@@ -57,6 +63,7 @@ class Scheduler {
     if (timer) clearTimeout(timer);
     this.timers.delete(id);
     this.schedules.delete(id);
+    this.images.delete(id);
     return true;
   }
 
@@ -70,7 +77,10 @@ class Scheduler {
       entry.recipients,
       entry.message,
       entry.delayMs || getMessageDelayMs(),
+      this.images.get(id),
     );
+    // The campaign now holds the image.
+    this.images.delete(id);
     entry.campaignId = campaign.id;
     entry.results = campaign.results;
   }

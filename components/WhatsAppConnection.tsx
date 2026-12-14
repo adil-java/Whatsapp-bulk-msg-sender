@@ -51,7 +51,17 @@ export function WhatsAppConnection({ onStatus }: { onStatus: (status: WhatsAppSt
     busy;
 
   const refresh = useCallback(async () => {
-    const response = await fetch("/api/whatsapp/status", { cache: "no-store" });
+    let response: Response;
+    try {
+      response = await fetch("/api/whatsapp/status", { cache: "no-store" });
+    } catch {
+      return; // The server is restarting or unreachable; the next poll tries again.
+    }
+    if (response.status === 401) {
+      window.location.replace("/login");
+      return;
+    }
+    if (!response.ok) return;
     const next = (await response.json()) as ConnectionSnapshot;
     setSnapshot(next);
     onStatus(next.status);
@@ -66,8 +76,9 @@ export function WhatsAppConnection({ onStatus }: { onStatus: (status: WhatsAppSt
   }, [onStatus]);
 
   useEffect(() => {
-    const initial = window.setTimeout(() => void refresh(), 0);
-    const interval = window.setInterval(() => void refresh(), 2000);
+    const initial = window.setTimeout(() => void refresh().catch(() => undefined), 0);
+    // Check every second so the QR code and status changes show up quickly.
+    const interval = window.setInterval(() => void refresh().catch(() => undefined), 1000);
     return () => {
       window.clearTimeout(initial);
       window.clearInterval(interval);

@@ -14,6 +14,7 @@ export function MessageStatus({ campaign }: { campaign: SendCampaign }) {
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.18em] text-emerald-700">Results</p>
           <h2 className="mt-2 text-2xl font-semibold">Message delivery</h2>
+          {campaign.imageName && <p className="mt-1 text-sm text-slate-500">With image: {campaign.imageName}</p>}
         </div>
         <span className="text-sm text-slate-500">
           {campaign.status !== "PROCESSING"
