@@ -38,9 +38,6 @@ WhatsApp Campaign links to your own WhatsApp account (the same way WhatsApp Web 
 - **Live progress** for every campaign: sent, waiting, failed (with the reason) and removed.
 - **Private and local:** the app and its WhatsApp connection run only on your computer.
 
-> [!NOTE]
-> The campaign queue, editing before sending and the layout shown in these screenshots arrive in version 1.0.3. Version 1.0.2 has everything else.
-
 ## Download
 
 Get the latest version from the **[Releases page](https://github.com/adil-java/Whatsapp-bulk-msg-sender/releases/latest)**, under **Assets**. (The "Source code" files there are the code, not the app.)
