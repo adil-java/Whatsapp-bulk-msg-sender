@@ -6,6 +6,12 @@ import { normalizeRecipientList } from "@/lib/recipients";
 import { whatsapp } from "@/lib/whatsapp";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+/** Every campaign, newest first. */
+export async function GET() {
+  return NextResponse.json(campaigns.list());
+}
 
 export async function POST(request: Request) {
   try {

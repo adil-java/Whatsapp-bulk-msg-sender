@@ -55,6 +55,27 @@ class Scheduler {
       .map((entry) => structuredClone(entry));
   }
 
+  /** Changes the message or time of a schedule that has not started yet. */
+  update(id: string, changes: { message?: string; scheduledAt?: Date }): ScheduledCampaign {
+    const entry = this.schedules.get(id);
+    if (!entry) throw new Error("Schedule not found.");
+    if (entry.status !== "SCHEDULED") {
+      throw new Error("This schedule has already started. Edit its messages in the campaign list instead.");
+    }
+    if (changes.message !== undefined) {
+      if (!changes.message && !this.images.has(id)) throw new Error("The message cannot be empty.");
+      entry.message = changes.message;
+    }
+    if (changes.scheduledAt) {
+      entry.scheduledAt = changes.scheduledAt.toISOString();
+      const timer = this.timers.get(id);
+      if (timer) clearTimeout(timer);
+      this.timers.delete(id);
+      this.arm(id);
+    }
+    return structuredClone(entry);
+  }
+
   cancel(id: string): boolean {
     const entry = this.schedules.get(id);
     if (!entry || entry.status !== "SCHEDULED") return false;
@@ -90,7 +111,8 @@ class Scheduler {
     const campaign = campaigns.get(entry.campaignId);
     if (!campaign) return;
     entry.results = campaign.results;
-    if (campaign.status === "COMPLETED") entry.status = "COMPLETED";
+    // QUEUED while an earlier campaign is still sending.
+    entry.status = campaign.status;
   }
 }
 
