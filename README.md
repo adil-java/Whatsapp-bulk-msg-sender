@@ -49,7 +49,7 @@ Use this demo only with recipients who expect and consent to the messages. It do
 The desktop app runs the same app and its WhatsApp backend on your computer; nothing is hosted.
 
 - **Windows:** run `WhatsApp-Campaign-<version>-win-x64.exe`. It installs for your user only, with no admin rights. Google Chrome or Microsoft Edge must be installed.
-- **macOS:** open `WhatsApp-Campaign-<version>-mac-x64.dmg` and drag the app to Applications. The app is not code-signed: the first time, right-click it and choose **Open**.
+- **macOS (12 or newer):** open `WhatsApp-Campaign-<version>-mac-x64.dmg` and drag the app to Applications. Google Chrome or Microsoft Edge must be installed. The app is not code-signed: after the first blocked open, go to System Settings → Privacy & Security and click **Open Anyway**.
 - Link WhatsApp with a **QR code** or a **phone number code** (WhatsApp → Linked devices → Link with phone number instead).
 - Sending limits live in `settings.json` in the app's data folder (`%APPDATA%\whatsapp-campaign` on Windows, `~/Library/Application Support/whatsapp-campaign` on macOS).
 
