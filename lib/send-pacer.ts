@@ -30,6 +30,18 @@ export class DailyLimitError extends Error {
 }
 
 /**
+ * Thrown by a task that decides, once its turn comes, not to send (for example a
+ * recipient removed while waiting). It does not count as a send, so the next
+ * message does not wait an extra gap and the daily count is unchanged.
+ */
+export class SkippedSend extends Error {
+  constructor() {
+    super("Skipped before sending.");
+    this.name = "SkippedSend";
+  }
+}
+
+/**
  * Sends one message at a time for the whole app, whatever campaign it belongs to.
  * Every gap is the campaign delay plus up to 50% random extra, a longer random rest
  * follows each batch, and sends in any rolling 24 hours are capped.
@@ -95,14 +107,20 @@ export class SendPacer {
       }
     }
 
+    let skipped = false;
     try {
       const result = await task();
       this.sentAt.push(this.now());
       this.options.onHistoryChange?.([...this.sentAt]);
       return result;
+    } catch (error) {
+      skipped = error instanceof SkippedSend;
+      throw error;
     } finally {
-      this.lastAttemptAt = this.now();
-      this.attemptsSinceRest += 1;
+      if (!skipped) {
+        this.lastAttemptAt = this.now();
+        this.attemptsSinceRest += 1;
+      }
     }
   }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DailyLimitError, SendPacer, type PacerLimits } from "./send-pacer";
+import { DailyLimitError, SendPacer, SkippedSend, type PacerLimits } from "./send-pacer";
 
 function setup(limits: Partial<PacerLimits> = {}, random = () => 0.5) {
   let clock = 1_000_000;
@@ -49,6 +49,20 @@ describe("SendPacer", () => {
     await expect(send(10_000, true)).rejects.toThrow("failed");
     await send();
     expect(waits).toEqual([10_000]);
+  });
+
+  it("does not count a skipped send or add a gap for it", async () => {
+    const { pacer, waits, send } = setup({}, () => 0);
+    await send();
+    await expect(
+      pacer.run(10_000, async () => {
+        throw new SkippedSend();
+      }),
+    ).rejects.toBeInstanceOf(SkippedSend);
+    await send();
+    // The skipped turn already waited the gap, so the next send goes straight away.
+    expect(waits).toEqual([10_000]);
+    expect(pacer.sentInLastDay()).toBe(2);
   });
 
   it("rests longer after each batch", async () => {
