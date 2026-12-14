@@ -10,3 +10,6 @@ npm-debug.log*
 *.tsbuildinfo
 
 *.yml
+
+# Desktop app build output
+dist-desktop/
