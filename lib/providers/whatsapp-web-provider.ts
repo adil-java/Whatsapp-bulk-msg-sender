@@ -1,5 +1,6 @@
 import "server-only";
 
+import { execFileSync } from "node:child_process";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import QRCode from "qrcode";
@@ -13,6 +14,34 @@ const SESSION_DATA_PATH = "sessions";
 const SESSION_CLIENT_ID = "demo";
 // Present while a WhatsApp account is linked, so the app can reconnect after a restart.
 const LINKED_MARKER = path.join(process.cwd(), SESSION_DATA_PATH, "linked");
+const SESSION_PROFILE_DIR = path.join(process.cwd(), SESSION_DATA_PATH, `session-${SESSION_CLIENT_ID}`);
+
+/**
+ * Stops headless Chromes still using the WhatsApp session folder, for example one
+ * left running after the server was stopped. Two Chromes on one session make
+ * WhatsApp disconnect them again and again.
+ */
+function closeLeftoverBrowsers(): void {
+  if (process.platform === "win32") return;
+  let processes: string;
+  try {
+    processes = execFileSync("ps", ["-ax", "-o", "pid=,command="], { encoding: "utf8" });
+  } catch {
+    return;
+  }
+  for (const line of processes.split("\n")) {
+    const match = /^\s*(\d+)\s+(.*)$/.exec(line);
+    if (!match) continue;
+    const [, pid, command] = match;
+    // Only the main browser process: it carries the profile flag, and its helpers exit with it.
+    if (!command.includes(`--user-data-dir=${SESSION_PROFILE_DIR}`) || command.includes("--type=")) continue;
+    try {
+      process.kill(Number(pid), "SIGKILL");
+    } catch {
+      // Already gone.
+    }
+  }
+}
 
 export class WhatsAppWebProvider implements MessagingProvider {
   private client: Client | null = null;
@@ -24,6 +53,17 @@ export class WhatsAppWebProvider implements MessagingProvider {
   /** Set while WhatsApp shows its newer /login/ page, which the library cannot read. */
   private loginPageClient: Client | null = null;
   private resumeAttempted = false;
+
+  constructor() {
+    // Close Chrome when the server stops (Ctrl+C), so it is not left running.
+    process.once("exit", () => {
+      try {
+        this.client?.pupBrowser?.process()?.kill("SIGKILL");
+      } catch {
+        // Already gone.
+      }
+    });
+  }
 
   /**
    * Reconnects in the background when an account was linked before the server
@@ -41,6 +81,7 @@ export class WhatsAppWebProvider implements MessagingProvider {
     this.status = "STARTING";
     this.error = undefined;
     this.qrDataUrl = null;
+    closeLeftoverBrowsers();
     this.clearRestoredTabs();
     const client = this.createClient();
     this.client = client;
@@ -184,6 +225,8 @@ export class WhatsAppWebProvider implements MessagingProvider {
     });
 
     client.on("disconnected", (reason) => {
+      // Close this Chrome; otherwise it stays running and blocks the next connect.
+      void client.destroy().catch(() => undefined);
       // WhatsApp ended the link (for example from the phone), so the saved login is gone.
       if (String(reason) === "LOGOUT") this.setLinked(false);
       this.status = "DISCONNECTED";
