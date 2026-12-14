@@ -7,7 +7,8 @@ export type WhatsAppStatus =
   | "CONNECTED"
   | "ERROR";
 
-export type MessageState = "PENDING" | "SENDING" | "SENT" | "FAILED";
+/** SKIPPED: removed from the campaign before it was sent. */
+export type MessageState = "PENDING" | "SENDING" | "SENT" | "FAILED" | "SKIPPED";
 
 export type Recipient = {
   phone: string;
@@ -21,7 +22,8 @@ export type MessageResult = {
   error?: string;
 };
 
-export type CampaignStatus = "PROCESSING" | "COMPLETED";
+/** QUEUED: waiting for the campaign before it to finish. */
+export type CampaignStatus = "QUEUED" | "PROCESSING" | "COMPLETED";
 
 export type SendCampaign = {
   id: string;
@@ -30,6 +32,7 @@ export type SendCampaign = {
   /** File name of the image sent with the message, if any. */
   imageName?: string;
   createdAt: string;
+  startedAt?: string;
   completedAt?: string;
   /** When the next message is due, while the campaign waits between sends. */
   nextSendAt?: string;
@@ -37,7 +40,7 @@ export type SendCampaign = {
   results: MessageResult[];
 };
 
-export type ScheduledCampaignStatus = "SCHEDULED" | "PROCESSING" | "COMPLETED";
+export type ScheduledCampaignStatus = "SCHEDULED" | "QUEUED" | "PROCESSING" | "COMPLETED";
 
 export type ScheduledCampaign = {
   id: string;
