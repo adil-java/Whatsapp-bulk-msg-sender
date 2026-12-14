@@ -13,16 +13,6 @@ const labels: Record<WhatsAppStatus, string> = {
   ERROR: "Connection error",
 };
 
-const dotColor: Record<WhatsAppStatus, string> = {
-  DISCONNECTED: "bg-slate-300",
-  STARTING: "bg-amber-400 animate-pulse",
-  QR_REQUIRED: "bg-amber-400 animate-pulse",
-  CODE_REQUIRED: "bg-amber-400 animate-pulse",
-  AUTHENTICATING: "bg-amber-400 animate-pulse",
-  CONNECTED: "bg-emerald-500",
-  ERROR: "bg-red-400",
-};
-
 function Spinner() {
   return (
     <svg
@@ -108,11 +98,11 @@ export function WhatsAppConnection({ onStatus }: { onStatus: (status: WhatsAppSt
   }
 
   return (
-    <section className="rounded-3xl border border-emerald-100 bg-white p-6 shadow-sm">
+    <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.18em] text-emerald-700">WhatsApp</p>
-          <h2 className="mt-2 text-2xl font-semibold">Connect your account</h2>
+          <h2 className="mt-1 text-2xl font-semibold">{snapshot.status === "CONNECTED" ? "Account linked" : "Connect your account"}</h2>
           <div className="mt-2 flex items-center gap-2 text-sm text-slate-600">
             {isLoading && <Spinner />}
             <span>
@@ -121,7 +111,6 @@ export function WhatsAppConnection({ onStatus }: { onStatus: (status: WhatsAppSt
             </span>
           </div>
         </div>
-        <span className={`mt-1 h-3 w-3 rounded-full ${dotColor[snapshot.status]}`} />
       </div>
 
       {snapshot.status === "STARTING" && (
@@ -222,14 +211,16 @@ export function WhatsAppConnection({ onStatus }: { onStatus: (status: WhatsAppSt
       )}
 
       <div className="mt-6 flex gap-3">
+        {snapshot.status !== "CONNECTED" && (
         <button
           onClick={() => void perform("connect")}
           disabled={busy || !canConnect || (method === "code" && !phoneNumber.trim())}
           className="flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
         >
-          {busy && snapshot.status !== "CONNECTED" && <Spinner />}
+          {busy && <Spinner />}
           {snapshot.status === "ERROR" ? "Retry connection" : "Connect WhatsApp"}
         </button>
+        )}
         <button
           onClick={() => void perform("disconnect")}
           disabled={busy || snapshot.status === "DISCONNECTED"}
