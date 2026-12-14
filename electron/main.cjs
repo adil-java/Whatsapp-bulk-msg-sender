@@ -31,7 +31,7 @@ let quitting = false;
 // local program drive the WhatsApp session.
 const DEBUG_SWITCHES = ["remote-debugging-port", "remote-debugging-pipe", "inspect", "inspect-brk", "js-flags"];
 if (app.isPackaged && DEBUG_SWITCHES.some((name) => app.commandLine.hasSwitch(name))) {
-  console.error("WhatsApp Reminder cannot be started with debugging options.");
+  console.error("WhatsApp Campaign cannot be started with debugging options.");
   app.exit(1);
 }
 
@@ -43,7 +43,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on("second-instance", showWindow);
   hardenWebContents();
   app.whenReady().then(start).catch((error) => {
-    dialog.showErrorBox("WhatsApp Reminder could not start", String(error?.stack || error));
+    dialog.showErrorBox("WhatsApp Campaign could not start", String(error?.stack || error));
     app.quit();
   });
 }
@@ -113,7 +113,7 @@ function createWindow() {
     height: 900,
     minWidth: 900,
     minHeight: 640,
-    title: "WhatsApp Reminder",
+    title: "WhatsApp Campaign",
     show: false,
     webPreferences: {
       contextIsolation: true,

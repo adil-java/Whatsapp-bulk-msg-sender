@@ -36,7 +36,7 @@ export default function Home() {
           Sign out
         </button>}
         <p className="text-sm font-bold uppercase tracking-[0.2em] text-emerald-700">Local demo</p>
-        <h1 className="mt-3 text-4xl font-bold tracking-tight sm:text-5xl">WhatsApp Reminder</h1>
+        <h1 className="mt-3 text-4xl font-bold tracking-tight sm:text-5xl">WhatsApp Campaign</h1>
         <p className="mt-3 max-w-2xl text-slate-600">Connect your WhatsApp account and send a reminder to an expected, consenting recipient.</p>
       </header>
       <div className="grid gap-6 lg:grid-cols-[1.05fr_0.95fr]">

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "WhatsApp Reminder Demo",
+  title: "WhatsApp Campaign",
   description: "A local WhatsApp reminder and scheduling demo",
 };
 

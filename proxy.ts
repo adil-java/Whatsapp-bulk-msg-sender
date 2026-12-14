@@ -20,7 +20,7 @@ export async function proxy(request: NextRequest) {
       // There is no password in the desktop app.
       return pathname === "/login" ? NextResponse.redirect(new URL("/", request.url)) : NextResponse.next();
     }
-    const message = "Open this app from the WhatsApp Reminder desktop app.";
+    const message = "Open this app from the WhatsApp Campaign desktop app.";
     return isApi
       ? NextResponse.json({ error: message }, { status: 401 })
       : new NextResponse(message, { status: 401, headers: { "content-type": "text/plain; charset=utf-8" } });

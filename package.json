@@ -1,5 +1,5 @@
 {
-  "name": "whatsapp-reminder-demo",
+  "name": "whatsapp-campaign",
   "version": "1.0.0",
   "private": true,
   "main": "electron/main.cjs",
@@ -43,8 +43,8 @@
     "puppeteer@24.38.0": true
   },
   "build": {
-    "appId": "com.local.whatsapp-reminder",
-    "productName": "WhatsApp Reminder",
+    "appId": "com.local.whatsapp-campaign",
+    "productName": "WhatsApp Campaign",
     "directories": {
       "output": "dist-desktop"
     },
@@ -65,11 +65,11 @@
     "mac": {
       "category": "public.app-category.productivity",
       "target": [
-        "zip"
+        "dmg"
       ],
       "identity": null
     },
-    "artifactName": "WhatsApp-Reminder-${version}-${os}-${arch}.${ext}",
+    "artifactName": "WhatsApp-Campaign-${version}-${os}-${arch}.${ext}",
     "electronFuses": {
       "runAsNode": false,
       "enableCookieEncryption": false,
@@ -81,8 +81,7 @@
     },
     "win": {
       "target": [
-        "nsis",
-        "zip"
+        "nsis"
       ],
       "signAndEditExecutable": false
     },
@@ -93,8 +92,11 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "WhatsApp Reminder",
+      "shortcutName": "WhatsApp Campaign",
       "deleteAppDataOnUninstall": false
+    },
+    "dmg": {
+      "title": "WhatsApp Campaign"
     }
   },
   "description": "Desktop app for sending paced WhatsApp reminder campaigns",
