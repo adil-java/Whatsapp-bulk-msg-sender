@@ -208,8 +208,8 @@ function isBusy() {
   const campaigns = [...(globalThis.campaignStore?.values?.() ?? [])];
   const schedules = globalThis.scheduler?.list?.() ?? [];
   return (
-    campaigns.some((campaign) => campaign.status === "PROCESSING") ||
-    schedules.some((entry) => entry.status === "SCHEDULED" || entry.status === "PROCESSING")
+    campaigns.some((campaign) => campaign.status === "PROCESSING" || campaign.status === "QUEUED") ||
+    schedules.some((entry) => entry.status !== "COMPLETED")
   );
 }
 
