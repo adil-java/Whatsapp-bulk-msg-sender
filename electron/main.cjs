@@ -16,7 +16,6 @@ const SETTINGS_FILE = path.join(app.getPath("userData"), "settings.json");
 // Sending limits; edit settings.json in the app's data folder to change them.
 const DEFAULT_SETTINGS = {
   MESSAGE_DELAY_MS: 15000,
-  MAX_RECIPIENTS: 20,
   BATCH_SIZE: 10,
   BATCH_PAUSE_SECONDS: 120,
   DAILY_MESSAGE_LIMIT: 100,
@@ -56,9 +55,14 @@ function loadSettings() {
     fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
     fs.writeFileSync(SETTINGS_FILE, `${JSON.stringify(DEFAULT_SETTINGS, null, 2)}\n`);
   }
+  // Version 1.0.0 saved a 20-recipient cap by default; campaigns are now unlimited.
+  if (saved.MAX_RECIPIENTS === 20) {
+    delete saved.MAX_RECIPIENTS;
+    fs.writeFileSync(SETTINGS_FILE, `${JSON.stringify(saved, null, 2)}\n`);
+  }
   const settings = { ...DEFAULT_SETTINGS, ...saved };
   for (const [key, value] of Object.entries(settings)) {
-    if (key in DEFAULT_SETTINGS) process.env[key] = String(value);
+    if (key in DEFAULT_SETTINGS || key === "MAX_RECIPIENTS") process.env[key] = String(value);
   }
 }
 
