@@ -43,3 +43,22 @@ All campaigns, including scheduled ones, share one sending queue, so two campaig
 These settings lower the chance of the account being restricted, but they do not make automated sending through WhatsApp Web allowed under WhatsApp's Terms of Service. For compliant business messaging, use the official WhatsApp Business Platform (Cloud API) with opted-in recipients and approved message templates.
 
 Use this demo only with recipients who expect and consent to the messages. It does not include bulk-send or restriction-bypass features.
+
+## Desktop app (macOS and Windows)
+
+The desktop app runs the same app and its WhatsApp backend on your computer; nothing is hosted.
+
+- **Windows:** run `WhatsApp-Reminder-<version>-win-x64.exe` (installs for your user only, no admin rights), or unzip the `win-x64.zip` build. Google Chrome or Microsoft Edge must be installed.
+- **macOS:** unzip `WhatsApp-Reminder-<version>-mac-x64.zip` and move the app to Applications. The app is not code-signed: the first time, right-click it and choose **Open**.
+- Link WhatsApp with a **QR code** or a **phone number code** (WhatsApp → Linked devices → Link with phone number instead).
+- Sending limits live in `settings.json` in the app's data folder (`%APPDATA%\whatsapp-reminder-demo` on Windows, `~/Library/Application Support/whatsapp-reminder-demo` on macOS).
+
+Security: the backend listens only on `127.0.0.1` on a random port and accepts only the app's own window (a random key per launch, plus a Host check). The app refuses to start with debugging flags, Electron's run-as-node and inspector switches are disabled, links open only over https in your normal browser, and Chrome never receives the app's key.
+
+Build it yourself:
+
+```bash
+npm install
+npm run desktop:package       # macOS
+npm run desktop:package:win   # Windows (can be built from macOS)
+```
