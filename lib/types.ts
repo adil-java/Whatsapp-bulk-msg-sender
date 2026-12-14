@@ -2,6 +2,7 @@ export type WhatsAppStatus =
   | "DISCONNECTED"
   | "STARTING"
   | "QR_REQUIRED"
+  | "CODE_REQUIRED"
   | "AUTHENTICATING"
   | "CONNECTED"
   | "ERROR";
@@ -55,4 +56,6 @@ export type ConnectionSnapshot = {
   status: WhatsAppStatus;
   error?: string;
   hasQr: boolean;
+  /** The 8-character code to type on the phone, while status is CODE_REQUIRED. */
+  pairingCode?: string;
 };
