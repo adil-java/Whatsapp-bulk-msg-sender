@@ -1,5 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { SESSION_COOKIE, isAuthConfigured, isValidSessionToken } from "@/lib/auth";
+import {
+  DESKTOP_COOKIE,
+  SESSION_COOKIE,
+  isAuthConfigured,
+  isDesktopMode,
+  isValidDesktopToken,
+  isValidSessionToken,
+} from "@/lib/auth";
 
 // Pages and API routes reachable without signing in.
 const PUBLIC_PATHS = new Set(["/login", "/api/auth/login"]);
@@ -7,6 +14,17 @@ const PUBLIC_PATHS = new Set(["/login", "/api/auth/login"]);
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const isApi = pathname.startsWith("/api/");
+
+  if (isDesktopMode()) {
+    if (isValidDesktopToken(request.cookies.get(DESKTOP_COOKIE)?.value)) {
+      // There is no password in the desktop app.
+      return pathname === "/login" ? NextResponse.redirect(new URL("/", request.url)) : NextResponse.next();
+    }
+    const message = "Open this app from the WhatsApp Reminder desktop app.";
+    return isApi
+      ? NextResponse.json({ error: message }, { status: 401 })
+      : new NextResponse(message, { status: 401, headers: { "content-type": "text/plain; charset=utf-8" } });
+  }
 
   if (!isAuthConfigured()) {
     // Fail closed: never serve the app without a password.

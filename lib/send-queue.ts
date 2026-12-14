@@ -3,10 +3,11 @@ import "server-only";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { getBatchPauseMs, getBatchSize, getDailyMessageLimit } from "@/lib/config";
+import { getDataDir } from "@/lib/data-dir";
 import { SendPacer } from "@/lib/send-pacer";
 
 // Kept next to the WhatsApp session so the daily limit survives a restart.
-const HISTORY_FILE = path.join(process.cwd(), "sessions", "send-history.json");
+const HISTORY_FILE = path.join(getDataDir(), "send-history.json");
 
 function loadHistory(): number[] {
   try {

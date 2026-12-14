@@ -8,6 +8,21 @@ export const SESSION_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
 
 const encoder = new TextEncoder();
 
+export const DESKTOP_COOKIE = "wa_desktop";
+
+/**
+ * In the desktop app, the window carries a random key that the app creates at
+ * launch (DESKTOP_TOKEN), so no password is needed and other programs on the
+ * computer cannot use the app.
+ */
+export function isDesktopMode(): boolean {
+  return (process.env.DESKTOP_TOKEN?.length ?? 0) >= 32;
+}
+
+export function isValidDesktopToken(token: string | undefined): boolean {
+  return isDesktopMode() && Boolean(token) && safeEqual(token ?? "", process.env.DESKTOP_TOKEN ?? "");
+}
+
 export function isAuthConfigured(): boolean {
   return Boolean(process.env.APP_PASSWORD) && (process.env.AUTH_SECRET?.length ?? 0) >= 32;
 }
