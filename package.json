@@ -1,22 +1,29 @@
 {
   "name": "whatsapp-reminder-demo",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "next dev",
     "build": "next build --webpack",
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "desktop:build": "next build --webpack",
+    "desktop": "electron .",
+    "desktop:package": "next build --webpack && electron-builder --mac --x64",
+    "desktop:package:win": "next build --webpack && electron-builder --win --x64",
+    "desktop:package:all": "next build --webpack && electron-builder --mac --win --x64"
   },
   "dependencies": {
     "date-fns": "^4.1.0",
-    "next": "^16.0.0",
+    "next": "^16.4.6",
+    "puppeteer": "24.38.0",
     "qrcode": "^1.5.4",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "whatsapp-web.js": "^1.34.1"
+    "whatsapp-web.js": "^1.34.8"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.1.14",
@@ -24,13 +31,76 @@
     "@types/qrcode": "^1.5.5",
     "@types/react": "^19.2.2",
     "@types/react-dom": "^19.2.2",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "eslint": "^9.37.0",
-    "eslint-config-next": "^16.0.0",
+    "eslint-config-next": "^16.4.6",
     "tailwindcss": "^4.1.14",
     "typescript": "^5.9.3",
     "vitest": "^3.2.4"
   },
   "allowScripts": {
     "puppeteer@24.38.0": true
+  },
+  "build": {
+    "appId": "com.local.whatsapp-reminder",
+    "productName": "WhatsApp Reminder",
+    "directories": {
+      "output": "dist-desktop"
+    },
+    "asar": false,
+    "npmRebuild": false,
+    "files": [
+      "electron/**",
+      "package.json",
+      "next.config.mjs",
+      ".next/**",
+      "!.next/cache/**",
+      "!.next/dev/**",
+      "!node_modules/@next/swc-*/**",
+      "!node_modules/@img/**",
+      "!**/*.map",
+      "!**/*.d.ts"
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        "zip"
+      ],
+      "identity": null
+    },
+    "artifactName": "WhatsApp-Reminder-${version}-${os}-${arch}.${ext}",
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "onlyLoadAppFromAsar": false,
+      "loadBrowserProcessSpecificV8Snapshot": false,
+      "grantFileProtocolExtraPrivileges": false
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "zip"
+      ],
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "WhatsApp Reminder",
+      "deleteAppDataOnUninstall": false
+    }
+  },
+  "description": "Desktop app for sending paced WhatsApp reminder campaigns",
+  "author": "adil-java",
+  "overrides": {
+    "unzipper": "^0.12.5",
+    "basic-ftp": "^6.2.6"
   }
 }
