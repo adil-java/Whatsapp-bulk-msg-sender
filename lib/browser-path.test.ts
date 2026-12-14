@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { browserEnvironment, findBrowserExecutable } from "./browser-path";
+import { browserEnvironment, findBrowserExecutable, linkedDeviceIdentity } from "./browser-path";
 
 describe("findBrowserExecutable", () => {
   it("uses CHROME_PATH when it exists", () => {
@@ -34,5 +34,17 @@ describe("browserEnvironment", () => {
   it("drops the app's secrets", () => {
     const env = browserEnvironment({ PATH: "/bin", DESKTOP_TOKEN: "t", APP_PASSWORD: "p", AUTH_SECRET: "s" });
     expect(env).toEqual({ PATH: "/bin" });
+  });
+});
+
+describe("linkedDeviceIdentity", () => {
+  it("reports the real system", () => {
+    expect(linkedDeviceIdentity("win32").deviceName).toBe("Windows");
+    expect(linkedDeviceIdentity("win32").userAgent).toContain("Windows NT 10.0");
+    expect(linkedDeviceIdentity("darwin").userAgent).toContain("Macintosh");
+    const edge = linkedDeviceIdentity("win32", "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe");
+    expect(edge.browserName).toBe("Edge");
+    expect(edge.userAgent).toContain("Edg/");
+    expect(linkedDeviceIdentity("win32").browserName).toBe("Chrome");
   });
 });

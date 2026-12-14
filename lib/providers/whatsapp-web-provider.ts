@@ -6,7 +6,7 @@ import path from "node:path";
 import puppeteer from "puppeteer";
 import QRCode from "qrcode";
 import { Client, LocalAuth, MessageMedia } from "whatsapp-web.js";
-import { browserEnvironment, findBrowserExecutable } from "@/lib/browser-path";
+import { browserEnvironment, findBrowserExecutable, linkedDeviceIdentity } from "@/lib/browser-path";
 import { getDataDir } from "@/lib/data-dir";
 import type { ImageAttachment } from "@/lib/image-limits";
 import type { MessagingProvider } from "@/lib/providers/messaging-provider";
@@ -223,7 +223,13 @@ export class WhatsAppWebProvider implements MessagingProvider {
   }
 
   private createClient(phoneNumber: string | null): Client {
+    const browser = browserExecutable();
+    const identity = linkedDeviceIdentity(process.platform, browser);
     const client = new Client({
+      // Shown in the phone's Linked devices list, for example "Edge (Windows)".
+      userAgent: identity.userAgent,
+      deviceName: identity.deviceName,
+      browserName: identity.browserName,
       authStrategy: new LocalAuth({ clientId: SESSION_CLIENT_ID, dataPath: SESSION_DATA_PATH }),
       // With a phone number the library asks WhatsApp for a login code instead of a QR.
       ...(phoneNumber
@@ -234,7 +240,7 @@ export class WhatsAppWebProvider implements MessagingProvider {
       authTimeoutMs: 120_000,
       puppeteer: {
         headless: true,
-        executablePath: browserExecutable(),
+        executablePath: browser,
         // Chrome does not get the app's password, secret or desktop token.
         env: browserEnvironment(),
         args: [
