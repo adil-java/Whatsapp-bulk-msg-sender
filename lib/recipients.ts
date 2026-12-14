@@ -6,7 +6,7 @@ export function normalizeRecipientList(value: unknown, maximum: number): Recipie
     throw new Error("At least one recipient is required.");
   }
   if (value.length > maximum) {
-    throw new Error(`Demo supports a maximum of ${maximum} recipients.`);
+    throw new Error(`A campaign can have at most ${maximum} recipients.`);
   }
 
   const recipients = value.map((entry, index) => {

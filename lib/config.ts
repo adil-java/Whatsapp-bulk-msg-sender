@@ -31,8 +31,9 @@ export function parseMessageDelayMs(value: unknown): number {
   return value * 1000;
 }
 
+/** Most recipients in one campaign. Unlimited unless MAX_RECIPIENTS is set. */
 export function getMaxRecipients(): number {
-  return positiveInteger(process.env.MAX_RECIPIENTS, 20);
+  return positiveInteger(process.env.MAX_RECIPIENTS, Number.POSITIVE_INFINITY);
 }
 
 /** Messages sent before a longer rest. */
