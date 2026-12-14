@@ -2,7 +2,7 @@ import type { ImageAttachment } from "@/lib/image-limits";
 import type { ConnectionSnapshot } from "@/lib/types";
 
 export interface MessagingProvider {
-  connect(options?: { phoneNumber?: string }): Promise<void>;
+  connect(): Promise<void>;
   disconnect(): Promise<void>;
   getSnapshot(): ConnectionSnapshot;
   getQrDataUrl(): string | null;

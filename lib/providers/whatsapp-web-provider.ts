@@ -13,8 +13,6 @@ const SESSION_DATA_PATH = "sessions";
 const SESSION_CLIENT_ID = "demo";
 // Present while a WhatsApp account is linked, so the app can reconnect after a restart.
 const LINKED_MARKER = path.join(process.cwd(), SESSION_DATA_PATH, "linked");
-// WhatsApp login codes expire after a few minutes; ask for a new one this often.
-const PAIRING_CODE_REFRESH_MS = 180_000;
 
 export class WhatsAppWebProvider implements MessagingProvider {
   private client: Client | null = null;
@@ -26,9 +24,6 @@ export class WhatsAppWebProvider implements MessagingProvider {
   /** Set while WhatsApp shows its newer /login/ page, which the library cannot read. */
   private loginPageClient: Client | null = null;
   private resumeAttempted = false;
-  /** Set when linking with a phone-number code instead of a QR code. */
-  private pairingPhone: string | null = null;
-  private pairingCode: string | null = null;
 
   /**
    * Reconnects in the background when an account was linked before the server
@@ -40,23 +35,21 @@ export class WhatsAppWebProvider implements MessagingProvider {
     void this.connect();
   }
 
-  async connect(options: { phoneNumber?: string } = {}): Promise<void> {
+  async connect(): Promise<void> {
     if (this.status === "CONNECTED" || this.initialization) return;
 
     this.status = "STARTING";
     this.error = undefined;
     this.qrDataUrl = null;
-    this.pairingCode = null;
-    this.pairingPhone = options.phoneNumber ?? null;
     this.clearRestoredTabs();
-    const client = this.createClient(this.pairingPhone);
+    const client = this.createClient();
     this.client = client;
 
     this.initialization = client.initialize().catch(async (error: unknown) => {
       if (this.client === client && this.loginPageClient === client) {
         // The library timed out waiting for internals that the /login/ page does not
         // have. Keep the browser open: the QR is shown from the page itself, and the
-        // library takes over again when WhatsApp leaves the login page after linking.
+        // library takes over again when WhatsApp leaves the login page after the scan.
         return;
       }
       await this.fail(client, this.errorMessage(error));
@@ -74,7 +67,6 @@ export class WhatsAppWebProvider implements MessagingProvider {
     this.loginPageClient = null;
     this.setLinked(false);
     this.qrDataUrl = null;
-    this.pairingCode = null;
     this.accountCountryCode = "";
     this.error = undefined;
     this.status = "DISCONNECTED";
@@ -91,12 +83,7 @@ export class WhatsAppWebProvider implements MessagingProvider {
   }
 
   getSnapshot(): ConnectionSnapshot {
-    return {
-      status: this.status,
-      error: this.error,
-      hasQr: Boolean(this.qrDataUrl),
-      ...(this.status === "CODE_REQUIRED" && this.pairingCode ? { pairingCode: this.pairingCode } : {}),
-    };
+    return { status: this.status, error: this.error, hasQr: Boolean(this.qrDataUrl) };
   }
 
   getQrDataUrl(): string | null {
@@ -134,13 +121,9 @@ export class WhatsAppWebProvider implements MessagingProvider {
     }
   }
 
-  private createClient(phoneNumber: string | null): Client {
+  private createClient(): Client {
     const client = new Client({
       authStrategy: new LocalAuth({ clientId: SESSION_CLIENT_ID, dataPath: SESSION_DATA_PATH }),
-      // With a phone number the library asks WhatsApp for a login code instead of a QR.
-      ...(phoneNumber
-        ? { pairWithPhoneNumber: { phoneNumber, showNotification: true, intervalMs: PAIRING_CODE_REFRESH_MS } }
-        : {}),
       // The first load of WhatsApp Web on a fresh profile can take longer than the
       // library's 30-second default, which makes connect fail with a timeout.
       authTimeoutMs: 120_000,
@@ -171,21 +154,15 @@ export class WhatsAppWebProvider implements MessagingProvider {
       }
     });
 
-    client.on("code", (code: string) => {
-      if (this.client === client) this.showPairingCode(code);
-    });
-
     client.on("authenticated", () => {
       this.status = "AUTHENTICATING";
       this.qrDataUrl = null;
-      this.pairingCode = null;
     });
 
     client.on("ready", () => {
       this.status = "CONNECTED";
       this.error = undefined;
       this.qrDataUrl = null;
-      this.pairingCode = null;
       this.initialization = null;
       this.loginPageClient = null;
       this.setLinked(true);
@@ -203,7 +180,6 @@ export class WhatsAppWebProvider implements MessagingProvider {
       this.status = "ERROR";
       this.error = `Authentication failed: ${message}`;
       this.qrDataUrl = null;
-      this.pairingCode = null;
       this.initialization = null;
     });
 
@@ -213,7 +189,6 @@ export class WhatsAppWebProvider implements MessagingProvider {
       this.status = "DISCONNECTED";
       this.error = `WhatsApp disconnected: ${String(reason)}`;
       this.qrDataUrl = null;
-      this.pairingCode = null;
       this.accountCountryCode = "";
       this.client = null;
       this.initialization = null;
@@ -222,27 +197,15 @@ export class WhatsAppWebProvider implements MessagingProvider {
     return client;
   }
 
-  private showPairingCode(code: string): void {
-    this.pairingCode = code;
-    this.qrDataUrl = null;
-    this.status = "CODE_REQUIRED";
-    this.error = undefined;
-  }
-
   /**
    * WhatsApp Web sometimes opens a newer login page at /login/ where the library
-   * never emits a QR code or login code. Read the QR from the page instead, as the
-   * QR element carries it in its data-ref attribute, or ask the page's own linking
-   * module for a login code.
+   * never emits a QR code. Read the code from the page instead, as the QR element
+   * carries it in its data-ref attribute.
    */
   private watchLoginPage(client: Client): void {
     let lastRef = "";
-    let codeRequestedAt = 0;
     const timer = setInterval(async () => {
-      if (
-        this.client !== client ||
-        (this.status !== "STARTING" && this.status !== "QR_REQUIRED" && this.status !== "CODE_REQUIRED")
-      ) {
+      if (this.client !== client || (this.status !== "STARTING" && this.status !== "QR_REQUIRED")) {
         clearInterval(timer);
         return;
       }
@@ -253,41 +216,6 @@ export class WhatsAppWebProvider implements MessagingProvider {
         await this.closeExtraWhatsAppTabs(client);
       } catch {
         // Tabs can close or navigate while we look at them.
-      }
-
-      const phoneNumber = this.pairingPhone;
-      if (phoneNumber) {
-        if (Date.now() - codeRequestedAt < PAIRING_CODE_REFRESH_MS) return;
-        let onLoginPage: boolean;
-        try {
-          onLoginPage = await page.evaluate(() => location.pathname.startsWith("/login"));
-        } catch {
-          return; // The page is navigating; check again on the next tick.
-        }
-        // On the main page the library requests the code itself.
-        if (!onLoginPage || this.client !== client) return;
-
-        codeRequestedAt = Date.now();
-        this.loginPageClient = client;
-        try {
-          const code = await page.evaluate(async (phone) => {
-            type LinkingApi = {
-              setPairingType(type: string): void;
-              initializeAltDeviceLinking(): Promise<void>;
-              startAltLinkingFlow(phone: string, showNotification: boolean): Promise<string>;
-            };
-            const whatsAppRequire = (window as unknown as { require(name: string): LinkingApi }).require;
-            const api = whatsAppRequire("WAWebAltDeviceLinkingApi");
-            api.setPairingType("ALT_DEVICE_LINKING");
-            await api.initializeAltDeviceLinking();
-            return api.startAltLinkingFlow(phone, true);
-          }, phoneNumber);
-          if (this.client === client && typeof code === "string" && code) this.showPairingCode(code);
-        } catch (error) {
-          clearInterval(timer);
-          await this.fail(client, `WhatsApp did not give a login code: ${this.errorMessage(error)}`);
-        }
-        return;
       }
 
       let ref: string | null;
@@ -381,7 +309,6 @@ export class WhatsAppWebProvider implements MessagingProvider {
     this.status = "ERROR";
     this.error = message;
     this.qrDataUrl = null;
-    this.pairingCode = null;
     this.initialization = null;
     this.client = null;
     this.loginPageClient = null;
