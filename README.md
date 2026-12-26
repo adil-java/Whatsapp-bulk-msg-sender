@@ -55,6 +55,15 @@ Get the latest version from the **[Releases page](https://github.com/adil-java/W
 
 **macOS:** open the `.dmg` and drag **WhatsApp Campaign** to **Applications**. The first time you open it, macOS blocks it because it is not signed: go to **System Settings → Privacy & Security** and click **Open Anyway**.
 
+### Updates
+
+From version 1.0.4 the app checks this page for new versions at startup and every 6 hours. You can also check yourself: **Help → Check for Updates…** on Windows, **WhatsApp Campaign → Check for Updates…** on macOS.
+
+- **Windows** downloads and installs the update in the app, then restarts it. Your WhatsApp login stays linked.
+- **macOS** opens the download page, because macOS only lets signed apps update themselves. Install the new `.dmg` over the old app.
+
+Versions 1.0.3 and older do not check, so install 1.0.4 by hand once.
+
 ## How to use it
 
 ### 1. Link your WhatsApp
@@ -117,6 +126,7 @@ Scheduled campaigns can be edited (message, date and time) or cancelled until th
 | `BATCH_PAUSE_SECONDS` | 120 | Length of that rest; the actual rest is randomly 1–2 times this. |
 | `DAILY_MESSAGE_LIMIT` | 100 | Most messages in any 24 hours, across all campaigns. |
 | `MAX_RECIPIENTS` | no limit | Optional cap on contacts per campaign. |
+| `WHATSAPP_WEB_VERSION` | `pinned` | Which WhatsApp Web the app runs; see [When WhatsApp changes](#when-whatsapp-changes). |
 
 In the desktop app these live in `settings.json` in the app's data folder; restart the app after changing them.
 
@@ -124,6 +134,19 @@ In the desktop app these live in `settings.json` in the app's data folder; resta
 - macOS: `~/Library/Application Support/whatsapp-campaign/settings.json`
 
 The daily limit is a rolling 24 hours, not a midnight reset: each message stops counting 24 hours after it was sent. The count is saved, so restarting the app does not reset it. When the limit is reached, the rest of the campaign is marked failed with the time sending can resume.
+
+## When WhatsApp changes
+
+The app works through WhatsApp Web, which WhatsApp changes without notice. A change can stop linking or sending until the app is updated; this affects every tool of this kind.
+
+To keep such changes from reaching you, each release runs the WhatsApp Web version it was tested with (`WHATSAPP_WEB_VERSION` set to `pinned`). The app downloads that version once from the [wa-version archive](https://github.com/wppconnect-team/wa-version) and uses it only if its SHA-256 fingerprint matches the one in the app. WhatsApp accepts a version for about two months, so after 55 days, or whenever the download fails, the app uses the live WhatsApp Web instead.
+
+If linking or sending stops working, check for an update first. Until one is out you can change `WHATSAPP_WEB_VERSION` in `settings.json` and restart the app:
+
+- `latest` runs whatever WhatsApp serves today.
+- A version number from the archive, such as `2.3000.1060814934-alpha`, runs that version. Versions you choose are not fingerprint-checked.
+
+If WhatsApp does not finish linking within two minutes of the scan, the app tries once more with the saved login, then stops with a message instead of waiting forever.
 
 ## FAQ
 
@@ -141,6 +164,9 @@ Yes, by raising `DAILY_MESSAGE_LIMIT`. Larger volumes from a personal account ra
 
 **I cannot uninstall version 1.0.0 on Windows ("Installer integrity check has failed").**
 Install version 1.0.2 or newer over it, then uninstall normally from **Settings → Apps**.
+
+**Linking stays on "Authenticating with WhatsApp…" (versions 1.0.3 and older).**
+WhatsApp changed WhatsApp Web in late 2026, and older versions cannot finish linking. Install 1.0.4 or newer and link again.
 
 **Where is my data stored?**
 In `%APPDATA%\whatsapp-campaign` on Windows and `~/Library/Application Support/whatsapp-campaign` on macOS. Delete that folder after uninstalling to remove everything, including the WhatsApp login.
@@ -188,7 +214,7 @@ npm run typecheck && npm run lint && npm test
 ### How it is built
 
 - [Next.js](https://nextjs.org/) and React for the interface and its API.
-- [whatsapp-web.js](https://github.com/pedroslopez/whatsapp-web.js), which drives WhatsApp Web in a hidden Chrome or Edge.
+- [whatsapp-web.js](https://github.com/wwebjs/whatsapp-web.js), which drives WhatsApp Web in a hidden Chrome or Edge. `patches/` holds fixes applied to it on install (with patch-package) until they are released upstream.
 - [Electron](https://www.electronjs.org/) and electron-builder for the desktop app and installers.
 
 | Folder | Contents |
@@ -198,6 +224,7 @@ npm run typecheck && npm run lint && npm test
 | `lib/` | Sending queue and pacing, campaigns, scheduler, CSV and phone parsing, WhatsApp provider |
 | `electron/` | Desktop app: starts the server, secures the window |
 | `build/` | App icon and Windows installer script |
+| `patches/` | Fixes to whatsapp-web.js for WhatsApp Web's newer login page |
 
 If Chrome fails to start in development after an interrupted install, delete the version folder in `~/.cache/puppeteer/chrome/` and run `npx puppeteer browsers install chrome`.
 
