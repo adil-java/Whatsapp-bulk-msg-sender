@@ -466,14 +466,22 @@ function setupUpdates() {
   setInterval(() => void checkForUpdates(false), UPDATE_CHECK_INTERVAL_MS);
 }
 
+/**
+ * Reads the newest version from where the Releases page's "latest" link leads.
+ * Unlike GitHub's API, the page has no hourly limit, which many users sharing one
+ * office or mobile connection would otherwise run into.
+ */
 async function latestRelease() {
-  const response = await fetch(
-    `https://api.github.com/repos/${REPOSITORY.owner}/${REPOSITORY.repo}/releases/latest`,
-    { headers: { Accept: "application/vnd.github+json", "User-Agent": "WhatsApp-Campaign-updater" } },
-  );
-  if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
-  const release = await response.json();
-  return { version: String(release.tag_name || "").replace(/^v/, ""), url: release.html_url || RELEASES_URL };
+  const response = await fetch(RELEASES_URL, {
+    method: "HEAD",
+    redirect: "follow",
+    headers: { "User-Agent": "WhatsApp-Campaign-updater" },
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!response.ok) throw new Error(`GitHub answered ${response.status}. Try again later.`);
+  const match = new URL(response.url).pathname.match(/\/releases\/tag\/v?([^/]+)$/);
+  if (!match) throw new Error("GitHub did not say which version is the latest.");
+  return { version: decodeURIComponent(match[1]), url: response.url };
 }
 
 /** Looks for a newer release; when asked from the menu, also says when there is none. */
@@ -526,7 +534,7 @@ async function checkForUpdates(manual) {
       dialog.showMessageBox(mainWindow, {
         type: "warning",
         message: "Could not check for updates.",
-        detail: `${error?.message || error}\n\nYou can download the latest version from the Releases page.`,
+        detail: `${error?.message || error}\n\nCheck your internet connection, or download the latest version from the Releases page (Help → Release Notes).`,
       });
     }
   } finally {
