@@ -2,7 +2,7 @@
 // The backend listens only on 127.0.0.1, on a random port, and only this app's
 // window carries the key that lets it in.
 
-const { app, BrowserWindow, Menu, dialog, powerSaveBlocker, session, shell } = require("electron");
+const { app, BrowserWindow, Menu, dialog, powerMonitor, powerSaveBlocker, session, shell } = require("electron");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const http = require("node:http");
@@ -15,6 +15,10 @@ const SETTINGS_FILE = path.join(app.getPath("userData"), "settings.json");
 const REPOSITORY = { owner: "adil-java", repo: "Whatsapp-bulk-msg-sender" };
 const RELEASES_URL = `https://github.com/${REPOSITORY.owner}/${REPOSITORY.repo}/releases/latest`;
 const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+// On macOS a closed window keeps the app running. With nothing to send, Chrome is
+// closed after this long to free its memory, and reopened when the window shows.
+const IDLE_SLEEP_MS = 5 * 60 * 1000;
+const QUIT_CHOICES = ["ask", "stay", "logout"];
 
 // Sending limits; edit settings.json in the app's data folder to change them.
 const DEFAULT_SETTINGS = {
@@ -26,6 +30,8 @@ const DEFAULT_SETTINGS = {
   // runs whatever WhatsApp serves today, and a version number (for example
   // 2.3000.1060814934-alpha) loads that version from the wa-version archive.
   WHATSAPP_WEB_VERSION: "pinned",
+  // What quitting does to the WhatsApp login: "ask", "stay" linked, or "logout".
+  WHATSAPP_ON_QUIT: "ask",
 };
 
 let mainWindow = null;
@@ -34,6 +40,9 @@ let keepAwakeId = null;
 let quitting = false;
 let updateCheckRunning = false;
 let updateDownloaded = false;
+let settings = { ...DEFAULT_SETTINGS };
+let quitDialogOpen = false;
+let hiddenSince = null;
 
 // A packaged app must not be opened with a debugger attached: that would let any
 // local program drive the WhatsApp session.
@@ -69,9 +78,27 @@ function loadSettings() {
     delete saved.MAX_RECIPIENTS;
     fs.writeFileSync(SETTINGS_FILE, `${JSON.stringify(saved, null, 2)}\n`);
   }
-  const settings = { ...DEFAULT_SETTINGS, ...saved };
+  settings = { ...DEFAULT_SETTINGS, ...saved };
+  if (!QUIT_CHOICES.includes(settings.WHATSAPP_ON_QUIT)) settings.WHATSAPP_ON_QUIT = "ask";
   for (const [key, value] of Object.entries(settings)) {
     if (key in DEFAULT_SETTINGS || key === "MAX_RECIPIENTS") process.env[key] = String(value);
+  }
+}
+
+/** Changes one value in settings.json, keeping the others as the user wrote them. */
+function saveSetting(key, value) {
+  settings[key] = value;
+  try {
+    let saved = {};
+    try {
+      saved = JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf8"));
+    } catch {
+      saved = { ...DEFAULT_SETTINGS };
+    }
+    saved[key] = value;
+    fs.writeFileSync(SETTINGS_FILE, `${JSON.stringify(saved, null, 2)}\n`);
+  } catch {
+    // The choice still applies until the app quits.
   }
 }
 
@@ -139,27 +166,24 @@ function createWindow() {
     },
   });
 
-  // Closing the window keeps the app running, so campaigns continue; quit with Cmd+Q.
-  // On Windows closing quits, so it asks first while messages are still going out.
+  // Closing the window keeps the app running on macOS, so campaigns continue; quit
+  // with Cmd+Q. On Windows closing quits, after the same questions as quitting.
   mainWindow.on("close", (event) => {
     if (quitting) return;
-    if (process.platform === "darwin") {
-      event.preventDefault();
-      mainWindow.hide();
-      return;
-    }
-    if (isBusy()) {
-      const choice = dialog.showMessageBoxSync(mainWindow, {
-        type: "warning",
-        buttons: ["Keep running", "Quit anyway"],
-        defaultId: 0,
-        cancelId: 0,
-        title: "Campaign in progress",
-        message: "Messages are still being sent or scheduled.",
-        detail: "Quitting stops them. Unsent messages will not go out.",
-      });
-      if (choice === 0) event.preventDefault();
-    }
+    event.preventDefault();
+    if (process.platform === "darwin") mainWindow.hide();
+    else void requestQuit();
+  });
+  mainWindow.on("hide", () => {
+    hiddenSince = Date.now();
+  });
+  mainWindow.on("show", () => {
+    hiddenSince = null;
+    globalThis.whatsappProvider?.wake?.();
+  });
+  // Windows is shutting down or signing out: quit without asking.
+  mainWindow.on("session-end", () => {
+    quitting = true;
   });
   mainWindow.once("ready-to-show", () => mainWindow.show());
   void mainWindow.loadURL(serverUrl);
@@ -222,8 +246,102 @@ function isBusy() {
   );
 }
 
+function isLinked() {
+  const provider = globalThis.whatsappProvider;
+  return Boolean(provider?.isLinked?.()) || fs.existsSync(path.join(DATA_DIR, "linked"));
+}
+
+/** Closes Chrome; with logout, also unlinks WhatsApp and deletes the saved login. */
+async function stopWhatsApp(logout) {
+  const provider = globalThis.whatsappProvider;
+  if (provider) {
+    if (logout) await provider.logOut();
+    else await provider.shutdown();
+    return;
+  }
+  // WhatsApp was not started in this session; only the saved login is left.
+  if (logout) {
+    fs.rmSync(path.join(DATA_DIR, "linked"), { force: true });
+    fs.rmSync(path.join(DATA_DIR, "session-demo"), { recursive: true, force: true });
+  }
+}
+
+/**
+ * Asks what to do before quitting: whether to stop messages still going out, and
+ * whether to stay linked to WhatsApp. Then closes Chrome properly and quits.
+ */
+async function requestQuit() {
+  if (quitting || quitDialogOpen) return;
+  quitDialogOpen = true;
+
+  try {
+    const busy = isBusy();
+    const linked = isLinked();
+    const ask = linked && settings.WHATSAPP_ON_QUIT === "ask";
+    let logout = linked && settings.WHATSAPP_ON_QUIT === "logout";
+    const parent = mainWindow?.isVisible() ? mainWindow : undefined;
+    const busyDetail = "Quitting stops them. Unsent messages will not go out.";
+    const connected = globalThis.whatsappProvider?.getSnapshot?.().status === "CONNECTED";
+    const linkDetail =
+      "Stay linked: the app opens connected next time, with no QR scan.\n" +
+      (connected
+        ? "Log out: removes this computer from Linked devices on your phone and deletes the login from this computer."
+        : "Log out: deletes the login from this computer. WhatsApp is not connected right now, so also remove this computer under Linked devices on your phone.");
+
+    if (ask) {
+      const buttons = busy
+        ? ["Keep running", "Quit and stay linked", "Quit and log out"]
+        : ["Stay linked", "Log out", "Cancel"];
+      const { response, checkboxChecked } = await dialog.showMessageBox(parent, {
+        type: busy ? "warning" : "question",
+        buttons,
+        defaultId: 0,
+        cancelId: busy ? 0 : 2,
+        title: "Quit WhatsApp Campaign",
+        message: busy ? "Messages are still being sent or scheduled." : "Stay linked to WhatsApp?",
+        detail: busy ? `${busyDetail}\n\n${linkDetail}` : linkDetail,
+        checkboxLabel: "Don't ask again",
+      });
+      const choice = busy ? ["cancel", "stay", "logout"][response] : ["stay", "logout", "cancel"][response];
+      if (choice === "cancel") return;
+      logout = choice === "logout";
+      if (checkboxChecked) saveSetting("WHATSAPP_ON_QUIT", choice);
+    } else if (busy) {
+      const { response } = await dialog.showMessageBox(parent, {
+        type: "warning",
+        buttons: ["Keep running", "Quit anyway"],
+        defaultId: 0,
+        cancelId: 0,
+        title: "Campaign in progress",
+        message: "Messages are still being sent or scheduled.",
+        detail: busyDetail,
+      });
+      if (response === 0) return;
+    }
+
+    quitting = true;
+    mainWindow?.hide();
+    try {
+      await stopWhatsApp(logout);
+    } catch {
+      // Quit anyway; the leftover Chrome is closed when the app exits.
+    }
+    app.quit();
+  } finally {
+    quitDialogOpen = false;
+  }
+}
+
+/** Closes Chrome when the app has sat hidden for a while with nothing to send. */
+function sleepWhenIdle() {
+  if (hiddenSince === null || Date.now() - hiddenSince < IDLE_SLEEP_MS || isBusy()) return;
+  hiddenSince = null;
+  void globalThis.whatsappProvider?.sleep?.();
+}
+
 /** Keeps the computer awake while a campaign is sending or scheduled. */
 function updateKeepAwake() {
+  sleepWhenIdle();
   const busy = isBusy();
 
   if (busy && keepAwakeId === null) {
@@ -337,7 +455,9 @@ function setupUpdates() {
       });
       if (choice === 0) {
         quitting = true;
-        autoUpdater.quitAndInstall();
+        void stopWhatsApp(false)
+          .catch(() => undefined)
+          .finally(() => autoUpdater.quitAndInstall());
       }
     });
   }
@@ -414,17 +534,34 @@ async function checkForUpdates(manual) {
   }
 }
 
-app.on("before-quit", () => {
-  quitting = true;
+// Cmd+Q, the Dock and the menu come here first: ask, close Chrome, then quit.
+app.on("before-quit", (event) => {
+  if (quitting) return;
+  event.preventDefault();
+  void requestQuit();
 });
 
-// Quit properly when the system asks (for example at shutdown or logout), so the
-// WhatsApp Chrome closes with the app.
+/** Quits without asking, for shutdown and signals, still closing Chrome properly. */
+function quitNow() {
+  if (quitting) return;
+  quitting = true;
+  void stopWhatsApp(false)
+    .catch(() => undefined)
+    .finally(() => {
+      app.quit();
+      // An open question (for example the quit question itself) can hold up quit.
+      setTimeout(() => app.exit(0), 3_000).unref();
+    });
+}
+
+app.whenReady().then(() => {
+  // macOS is shutting down or logging out: do not hold it up with a question.
+  powerMonitor.on("shutdown", quitNow);
+});
+
+// Quit properly when the system asks, so the WhatsApp Chrome closes with the app.
 for (const signal of ["SIGTERM", "SIGINT"]) {
-  process.on(signal, () => {
-    quitting = true;
-    app.quit();
-  });
+  process.on(signal, quitNow);
 }
 
 app.on("window-all-closed", () => {

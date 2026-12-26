@@ -114,6 +114,8 @@ export class WhatsAppWebProvider implements MessagingProvider {
   private authRetried = false;
   /** Counts connect attempts, so a slow start can tell it was cancelled. */
   private connectAttempt = 0;
+  /** Set while the desktop app has closed Chrome to save memory; showing the window ends it. */
+  private sleeping = false;
 
   constructor() {
     // Close Chrome when the server stops (Ctrl+C), so it is not left running.
@@ -131,7 +133,7 @@ export class WhatsAppWebProvider implements MessagingProvider {
    * restarted. The saved login is reused, so no QR scan is needed.
    */
   resumeIfLinked(): void {
-    if (this.resumeAttempted || this.status !== "DISCONNECTED" || !existsSync(LINKED_MARKER)) return;
+    if (this.sleeping || this.resumeAttempted || this.status !== "DISCONNECTED" || !existsSync(LINKED_MARKER)) return;
     this.resumeAttempted = true;
     void this.connect();
   }
@@ -145,6 +147,7 @@ export class WhatsAppWebProvider implements MessagingProvider {
       return;
     }
 
+    this.sleeping = false;
     if (!retry) this.authRetried = false;
     this.clearAuthTimer();
     this.status = "STARTING";
@@ -206,6 +209,79 @@ export class WhatsAppWebProvider implements MessagingProvider {
       }
       await client.destroy();
     }
+  }
+
+  /** True while a WhatsApp account is linked on this computer, connected or not. */
+  isLinked(): boolean {
+    return this.status === "CONNECTED" || existsSync(LINKED_MARKER);
+  }
+
+  /**
+   * Closes Chrome and frees its memory, keeping the saved login so the next start
+   * needs no QR scan. Used when the desktop app quits.
+   */
+  async shutdown(): Promise<void> {
+    const client = this.client;
+    this.client = null;
+    this.initialization = null;
+    this.connectAttempt += 1;
+    this.loginPageClient = null;
+    this.paintedQrClient = null;
+    this.clearAuthTimer();
+    this.qrDataUrl = null;
+    this.pairingCode = null;
+    this.accountCountryCode = "";
+    this.error = undefined;
+    this.status = "DISCONNECTED";
+    if (!client) return;
+
+    try {
+      // Closing Chrome normally lets it finish writing the saved login.
+      await Promise.race([client.destroy(), new Promise((resolve) => setTimeout(resolve, 8_000))]);
+    } catch {
+      // Already closed.
+    }
+    try {
+      const chrome = client.pupBrowser?.process();
+      if (chrome && chrome.exitCode === null) chrome.kill("SIGKILL");
+    } catch {
+      // Already gone.
+    }
+  }
+
+  /**
+   * Unlinks this computer from WhatsApp and deletes the saved login. When not
+   * connected, WhatsApp cannot be told, so only the login on this computer is
+   * removed; the phone then lists the device until it is removed there.
+   */
+  async logOut(): Promise<{ unlinkedOnPhone: boolean }> {
+    const unlinkedOnPhone = this.status === "CONNECTED" && this.client !== null;
+    if (unlinkedOnPhone) {
+      await Promise.race([this.disconnect(), new Promise((resolve) => setTimeout(resolve, 10_000))]);
+    }
+    await this.shutdown();
+    this.setLinked(false);
+    try {
+      rmSync(SESSION_PROFILE_DIR, { recursive: true, force: true });
+    } catch {
+      // Chrome may still hold a file for a moment; it holds no use without the link marker.
+    }
+    return { unlinkedOnPhone };
+  }
+
+  /** Closes Chrome while the desktop window is hidden and nothing is sending. */
+  async sleep(): Promise<void> {
+    if (this.sleeping || !this.client) return;
+    this.sleeping = true;
+    await this.shutdown();
+  }
+
+  /** Reconnects with the saved login after sleep(). */
+  wake(): void {
+    if (!this.sleeping) return;
+    this.sleeping = false;
+    this.resumeAttempted = false;
+    this.resumeIfLinked();
   }
 
   getSnapshot(): ConnectionSnapshot {

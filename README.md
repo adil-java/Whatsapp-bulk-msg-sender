@@ -126,6 +126,7 @@ Scheduled campaigns can be edited (message, date and time) or cancelled until th
 | `BATCH_PAUSE_SECONDS` | 120 | Length of that rest; the actual rest is randomly 1–2 times this. |
 | `DAILY_MESSAGE_LIMIT` | 100 | Most messages in any 24 hours, across all campaigns. |
 | `MAX_RECIPIENTS` | no limit | Optional cap on contacts per campaign. |
+| `WHATSAPP_ON_QUIT` | `ask` | On quit, `ask` whether to stay linked to WhatsApp, always `stay` linked, or always `logout`. "Don't ask again" in the question sets it. |
 | `WHATSAPP_WEB_VERSION` | `pinned` | Which WhatsApp Web the app runs; see [When WhatsApp changes](#when-whatsapp-changes). |
 
 In the desktop app these live in `settings.json` in the app's data folder; restart the app after changing them.
@@ -154,7 +155,9 @@ If WhatsApp does not finish linking within two minutes of the scan, the app trie
 No. Contacts, messages and the WhatsApp login stay on your computer. The app talks only to WhatsApp, through the same connection WhatsApp Web uses.
 
 **What happens when I close the app?**
-Your WhatsApp login and the daily count are kept. Campaign results, queued campaigns and schedules are cleared, and messages not sent yet will not go out. Keep the app open until your campaigns finish.
+When WhatsApp is linked, the app asks whether to stay linked or log out. Log out removes this computer from Linked devices on your phone and deletes the login from the computer; stay linked lets the app open connected next time. Either way the hidden Chrome is closed, so it uses no memory once the app has quit. On macOS the red button only hides the window so campaigns keep going; quit with Cmd+Q. With the window hidden and nothing sending or scheduled, the app closes Chrome after 5 minutes and reconnects when you open the window again.
+
+The daily count is kept. Campaign results, queued campaigns and schedules are cleared, and messages not sent yet will not go out. Keep the app open until your campaigns finish.
 
 **Why does a number fail with "not registered on WhatsApp"?**
 That number has no WhatsApp account, or it is missing its country code. Fix it in the contact list and send again.
