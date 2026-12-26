@@ -2,7 +2,7 @@
 // The backend listens only on 127.0.0.1, on a random port, and only this app's
 // window carries the key that lets it in.
 
-const { app, BrowserWindow, dialog, powerSaveBlocker, session, shell } = require("electron");
+const { app, BrowserWindow, Menu, dialog, powerSaveBlocker, session, shell } = require("electron");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const http = require("node:http");
@@ -12,6 +12,9 @@ const path = require("node:path");
 const APP_DIR = app.getAppPath();
 const DATA_DIR = path.join(app.getPath("userData"), "whatsapp");
 const SETTINGS_FILE = path.join(app.getPath("userData"), "settings.json");
+const REPOSITORY = { owner: "adil-java", repo: "Whatsapp-bulk-msg-sender" };
+const RELEASES_URL = `https://github.com/${REPOSITORY.owner}/${REPOSITORY.repo}/releases/latest`;
+const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 // Sending limits; edit settings.json in the app's data folder to change them.
 const DEFAULT_SETTINGS = {
@@ -19,12 +22,18 @@ const DEFAULT_SETTINGS = {
   BATCH_SIZE: 10,
   BATCH_PAUSE_SECONDS: 120,
   DAILY_MESSAGE_LIMIT: 100,
+  // "pinned" runs the WhatsApp Web version this release was tested with, "latest"
+  // runs whatever WhatsApp serves today, and a version number (for example
+  // 2.3000.1060814934-alpha) loads that version from the wa-version archive.
+  WHATSAPP_WEB_VERSION: "pinned",
 };
 
 let mainWindow = null;
 let serverUrl = null;
 let keepAwakeId = null;
 let quitting = false;
+let updateCheckRunning = false;
+let updateDownloaded = false;
 
 // A packaged app must not be opened with a debugger attached: that would let any
 // local program drive the WhatsApp session.
@@ -239,8 +248,170 @@ async function start() {
 
   createWindow();
   setInterval(updateKeepAwake, 15_000);
+  buildMenu();
+  setupUpdates();
 
   app.on("activate", showWindow);
+}
+
+function buildMenu() {
+  const checkItem = { label: "Check for Updates…", click: () => void checkForUpdates(true) };
+  const template = [
+    ...(process.platform === "darwin"
+      ? [
+          {
+            label: app.name,
+            submenu: [
+              { role: "about" },
+              checkItem,
+              { type: "separator" },
+              { role: "hide" },
+              { role: "hideOthers" },
+              { role: "unhide" },
+              { type: "separator" },
+              { role: "quit" },
+            ],
+          },
+        ]
+      : [{ label: "File", submenu: [{ role: "quit" }] }]),
+    { role: "editMenu" },
+    {
+      label: "View",
+      submenu: [
+        { role: "reload" },
+        { type: "separator" },
+        { role: "resetZoom" },
+        { role: "zoomIn" },
+        { role: "zoomOut" },
+        { type: "separator" },
+        { role: "togglefullscreen" },
+      ],
+    },
+    { role: "windowMenu" },
+    {
+      role: "help",
+      submenu: [
+        ...(process.platform === "darwin" ? [] : [checkItem]),
+        { label: "Release Notes", click: () => openExternal(RELEASES_URL) },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+/** Compares dotted version numbers such as 1.0.4 and 1.0.10. */
+function isNewer(candidate, current) {
+  const parse = (version) => String(version).replace(/^v/, "").split(/[.-]/).map((part) => Number.parseInt(part, 10) || 0);
+  const a = parse(candidate);
+  const b = parse(current);
+  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
+    if ((a[index] ?? 0) !== (b[index] ?? 0)) return (a[index] ?? 0) > (b[index] ?? 0);
+  }
+  return false;
+}
+
+/**
+ * Windows installs updates from GitHub Releases in the app. macOS only installs
+ * updates into signed apps, so there the app opens the download page instead.
+ */
+function setupUpdates() {
+  if (!app.isPackaged) return;
+
+  if (process.platform === "win32") {
+    const { autoUpdater } = require("electron-updater");
+    autoUpdater.autoDownload = false;
+    autoUpdater.autoInstallOnAppQuit = true;
+    autoUpdater.on("update-downloaded", (info) => {
+      updateDownloaded = true;
+      const busy = isBusy();
+      const choice = dialog.showMessageBoxSync(mainWindow, {
+        type: "info",
+        buttons: ["Restart now", "Later"],
+        defaultId: busy ? 1 : 0,
+        cancelId: 1,
+        title: "Update ready",
+        message: `WhatsApp Campaign ${info.version} is ready to install.`,
+        detail: busy
+          ? "Messages are still being sent or scheduled; restarting now stops them. Choose Later to install when you quit."
+          : "The app restarts to finish. Your WhatsApp login stays linked.",
+      });
+      if (choice === 0) {
+        quitting = true;
+        autoUpdater.quitAndInstall();
+      }
+    });
+  }
+
+  setTimeout(() => void checkForUpdates(false), 30_000);
+  setInterval(() => void checkForUpdates(false), UPDATE_CHECK_INTERVAL_MS);
+}
+
+async function latestRelease() {
+  const response = await fetch(
+    `https://api.github.com/repos/${REPOSITORY.owner}/${REPOSITORY.repo}/releases/latest`,
+    { headers: { Accept: "application/vnd.github+json", "User-Agent": "WhatsApp-Campaign-updater" } },
+  );
+  if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
+  const release = await response.json();
+  return { version: String(release.tag_name || "").replace(/^v/, ""), url: release.html_url || RELEASES_URL };
+}
+
+/** Looks for a newer release; when asked from the menu, also says when there is none. */
+async function checkForUpdates(manual) {
+  if (!app.isPackaged) {
+    if (manual) dialog.showMessageBox(mainWindow, { message: "Updates are only checked in the installed app." });
+    return;
+  }
+  if (updateCheckRunning) return;
+  if (updateDownloaded) {
+    if (manual) dialog.showMessageBox(mainWindow, { message: "An update is downloaded and installs when you quit." });
+    return;
+  }
+  updateCheckRunning = true;
+
+  try {
+    const release = await latestRelease();
+    if (!isNewer(release.version, app.getVersion())) {
+      if (manual) {
+        dialog.showMessageBox(mainWindow, {
+          type: "info",
+          message: "You have the latest version.",
+          detail: `WhatsApp Campaign ${app.getVersion()}`,
+        });
+      }
+      return;
+    }
+
+    const windows = process.platform === "win32";
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: "info",
+      buttons: [windows ? "Download and install" : "Open download page", "Not now"],
+      defaultId: 0,
+      cancelId: 1,
+      title: "Update available",
+      message: `WhatsApp Campaign ${release.version} is available.`,
+      detail: `You have ${app.getVersion()}. Updates keep the app working when WhatsApp changes WhatsApp Web.`,
+    });
+    if (response !== 0) return;
+
+    if (windows) {
+      const { autoUpdater } = require("electron-updater");
+      await autoUpdater.checkForUpdates();
+      await autoUpdater.downloadUpdate();
+    } else {
+      openExternal(release.url);
+    }
+  } catch (error) {
+    if (manual) {
+      dialog.showMessageBox(mainWindow, {
+        type: "warning",
+        message: "Could not check for updates.",
+        detail: `${error?.message || error}\n\nYou can download the latest version from the Releases page.`,
+      });
+    }
+  } finally {
+    updateCheckRunning = false;
+  }
 }
 
 app.on("before-quit", () => {
