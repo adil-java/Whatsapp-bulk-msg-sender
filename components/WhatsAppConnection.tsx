@@ -132,7 +132,8 @@ export function WhatsAppConnection({ onStatus }: { onStatus: (status: WhatsAppSt
             Authenticating with WhatsApp…
           </p>
           <p className="mt-1 text-xs text-blue-700">
-            QR scanned successfully. Waiting for WhatsApp to confirm the login.
+            Linked on your phone. Waiting for WhatsApp to load the account; this usually takes under a minute. If
+            it stalls, the app tries once more by itself.
           </p>
         </div>
       )}

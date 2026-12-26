@@ -12,6 +12,7 @@ import type { ImageAttachment } from "@/lib/image-limits";
 import type { MessagingProvider } from "@/lib/providers/messaging-provider";
 import { recipientNumberCandidates } from "@/lib/recipient-candidates";
 import type { ConnectionSnapshot, WhatsAppStatus } from "@/lib/types";
+import { chooseWebVersion, prepareWebVersion, type WebVersionOptions } from "@/lib/whatsapp-web-version";
 
 const SESSION_DATA_PATH = getDataDir();
 const SESSION_CLIENT_ID = "demo";
@@ -20,6 +21,13 @@ const LINKED_MARKER = path.join(SESSION_DATA_PATH, "linked");
 const SESSION_PROFILE_DIR = path.join(SESSION_DATA_PATH, `session-${SESSION_CLIENT_ID}`);
 // WhatsApp login codes expire after a few minutes; ask for a new one this often.
 const PAIRING_CODE_REFRESH_MS = 180_000;
+// The tested WhatsApp Web page is downloaded here once.
+const WEB_VERSION_DIR = path.join(SESSION_DATA_PATH, "web-version");
+// After the QR is scanned, WhatsApp normally confirms within a few seconds and
+// loads the account within a minute. Past this, linking has stalled.
+const AUTH_TIMEOUT_MS = 120_000;
+const AUTH_STALLED_MESSAGE =
+  "WhatsApp did not finish linking. WhatsApp may have changed WhatsApp Web: check for an update of this app, then click Retry connection.";
 
 /** The browser WhatsApp Web runs in, or undefined for none (or puppeteer's default in development). */
 function browserExecutable(): string | undefined {
@@ -99,6 +107,13 @@ export class WhatsAppWebProvider implements MessagingProvider {
   /** Set when linking with a phone-number code instead of a QR code. */
   private pairingPhone: string | null = null;
   private pairingCode: string | null = null;
+  /** The client whose QR is read from the page, as WhatsApp painted it. */
+  private paintedQrClient: Client | null = null;
+  private authTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Set after a stalled login was retried once, so it is not retried forever. */
+  private authRetried = false;
+  /** Counts connect attempts, so a slow start can tell it was cancelled. */
+  private connectAttempt = 0;
 
   constructor() {
     // Close Chrome when the server stops (Ctrl+C), so it is not left running.
@@ -121,7 +136,7 @@ export class WhatsAppWebProvider implements MessagingProvider {
     void this.connect();
   }
 
-  async connect(options: { phoneNumber?: string } = {}): Promise<void> {
+  async connect(options: { phoneNumber?: string } = {}, retry = false): Promise<void> {
     if (this.status === "CONNECTED" || this.initialization) return;
 
     if ((process.platform === "win32" || process.env.DESKTOP_TOKEN) && !browserExecutable()) {
@@ -130,6 +145,8 @@ export class WhatsAppWebProvider implements MessagingProvider {
       return;
     }
 
+    if (!retry) this.authRetried = false;
+    this.clearAuthTimer();
     this.status = "STARTING";
     this.error = undefined;
     this.qrDataUrl = null;
@@ -137,19 +154,29 @@ export class WhatsAppWebProvider implements MessagingProvider {
     this.pairingPhone = options.phoneNumber ?? null;
     closeLeftoverBrowsers();
     this.clearRestoredTabs();
-    const client = this.createClient(this.pairingPhone);
-    this.client = client;
 
-    this.initialization = client.initialize().catch(async (error: unknown) => {
-      if (this.client === client && this.loginPageClient === client) {
-        // The library timed out waiting for internals that the /login/ page does not
-        // have. Keep the browser open: the QR is shown from the page itself, and the
-        // library takes over again when WhatsApp leaves the login page after linking.
-        return;
-      }
-      await this.fail(client, this.errorMessage(error));
-    });
-    this.watchLoginPage(client);
+    const attempt = ++this.connectAttempt;
+    this.initialization = (async () => {
+      const web = await prepareWebVersion(
+        chooseWebVersion(process.env.WHATSAPP_WEB_VERSION, new Date()),
+        WEB_VERSION_DIR,
+      );
+      // Disconnect was clicked while the page was downloading.
+      if (this.connectAttempt !== attempt) return;
+
+      const client = this.createClient(this.pairingPhone, web);
+      this.client = client;
+      this.watchLoginPage(client);
+      await client.initialize().catch(async (error: unknown) => {
+        if (this.client === client && this.loginPageClient === client) {
+          // The library timed out waiting for internals that the /login/ page does not
+          // have. Keep the browser open: the QR is shown from the page itself, and the
+          // library takes over again when WhatsApp leaves the login page after linking.
+          return;
+        }
+        await this.fail(client, this.errorMessage(error));
+      });
+    })();
 
     // Initialization remains pending until WhatsApp authentication completes.
     // Do not await it here or the connect API would block before the QR is scanned.
@@ -159,7 +186,10 @@ export class WhatsAppWebProvider implements MessagingProvider {
     const client = this.client;
     this.client = null;
     this.initialization = null;
+    this.connectAttempt += 1;
     this.loginPageClient = null;
+    this.paintedQrClient = null;
+    this.clearAuthTimer();
     this.setLinked(false);
     this.qrDataUrl = null;
     this.pairingCode = null;
@@ -222,7 +252,7 @@ export class WhatsAppWebProvider implements MessagingProvider {
     }
   }
 
-  private createClient(phoneNumber: string | null): Client {
+  private createClient(phoneNumber: string | null, web: WebVersionOptions): Client {
     const browser = browserExecutable();
     const identity = linkedDeviceIdentity(process.platform, browser);
     const client = new Client({
@@ -230,6 +260,8 @@ export class WhatsAppWebProvider implements MessagingProvider {
       userAgent: identity.userAgent,
       deviceName: identity.deviceName,
       browserName: identity.browserName,
+      // Runs the tested WhatsApp Web version, or the live one when it is unavailable.
+      ...web,
       authStrategy: new LocalAuth({ clientId: SESSION_CLIENT_ID, dataPath: SESSION_DATA_PATH }),
       // With a phone number the library asks WhatsApp for a login code instead of a QR.
       ...(phoneNumber
@@ -258,10 +290,16 @@ export class WhatsAppWebProvider implements MessagingProvider {
     });
 
     client.on("qr", async (qr) => {
+      // Newer WhatsApp Web pages paint a QR in a format the library does not build,
+      // and phones do not accept the library's one. The page's own QR is shown instead.
+      if (this.paintedQrClient === client) return;
+      const painted = await this.readPaintedQr(client);
+      if (this.client !== client || this.paintedQrClient === client) return;
+      if (painted) this.paintedQrClient = client;
       this.status = "QR_REQUIRED";
       this.error = undefined;
       try {
-        this.qrDataUrl = await QRCode.toDataURL(qr, { margin: 1, width: 320 });
+        this.qrDataUrl = await QRCode.toDataURL(painted || qr, { margin: 1, width: 320 });
       } catch (error) {
         this.status = "ERROR";
         this.error = `Unable to render QR code: ${this.errorMessage(error)}`;
@@ -273,12 +311,13 @@ export class WhatsAppWebProvider implements MessagingProvider {
     });
 
     client.on("authenticated", () => {
-      this.status = "AUTHENTICATING";
-      this.qrDataUrl = null;
-      this.pairingCode = null;
+      if (this.client !== client) return;
+      this.waitForLogin(client);
     });
 
     client.on("ready", () => {
+      this.clearAuthTimer();
+      this.authRetried = false;
       this.status = "CONNECTED";
       this.error = undefined;
       this.qrDataUrl = null;
@@ -286,8 +325,10 @@ export class WhatsAppWebProvider implements MessagingProvider {
       this.initialization = null;
       this.loginPageClient = null;
       this.setLinked(true);
+      const user = client.info?.wid?.user;
+      if (!user) return;
       void client
-        .getCountryCode(client.info.wid.user)
+        .getCountryCode(user)
         .then((countryCode) => {
           this.accountCountryCode = countryCode;
         })
@@ -297,6 +338,7 @@ export class WhatsAppWebProvider implements MessagingProvider {
     });
 
     client.on("auth_failure", (message) => {
+      this.clearAuthTimer();
       this.status = "ERROR";
       this.error = `Authentication failed: ${message}`;
       this.qrDataUrl = null;
@@ -305,6 +347,7 @@ export class WhatsAppWebProvider implements MessagingProvider {
     });
 
     client.on("disconnected", (reason) => {
+      if (this.client === client) this.clearAuthTimer();
       // Close this Chrome; otherwise it stays running and blocks the next connect.
       void client.destroy().catch(() => undefined);
       // WhatsApp ended the link (for example from the phone), so the saved login is gone.
@@ -389,29 +432,32 @@ export class WhatsAppWebProvider implements MessagingProvider {
         return;
       }
 
-      let ref: string | null;
+      let found: { ref: string; onLoginPage: boolean };
       try {
-        ref = await page.evaluate(() =>
-          location.pathname.startsWith("/login")
-            ? (document.querySelector("div[data-ref]")?.getAttribute("data-ref") ?? "")
-            : null,
-        );
+        found = await page.evaluate(() => ({
+          ref: document.querySelector("[data-ref]")?.getAttribute("data-ref") ?? "",
+          onLoginPage: location.pathname.startsWith("/login"),
+        }));
       } catch {
         return; // The page is navigating; check again on the next tick.
       }
-      if (this.client !== client || ref === null) return;
+      if (this.client !== client) return;
+      const { ref } = found;
 
       if (!ref) {
         if (lastRef) {
+          // The QR went away: usually because it was scanned. If linking then stalls,
+          // the login timeout retries once and then says what to do.
           clearInterval(timer);
-          await this.fail(client, "The QR code expired. Click Retry connection for a new one.");
+          this.waitForLogin(client);
         }
         return;
       }
       if (ref === lastRef) return;
 
       lastRef = ref;
-      this.loginPageClient = client;
+      this.paintedQrClient = client;
+      if (found.onLoginPage) this.loginPageClient = client;
       try {
         this.qrDataUrl = await QRCode.toDataURL(ref, { margin: 1, width: 320 });
         this.status = "QR_REQUIRED";
@@ -421,6 +467,49 @@ export class WhatsAppWebProvider implements MessagingProvider {
         await this.fail(client, `Unable to render QR code: ${this.errorMessage(error)}`);
       }
     }, 1000);
+  }
+
+  private async readPaintedQr(client: Client): Promise<string> {
+    try {
+      return (
+        (await client.pupPage?.evaluate(
+          () => document.querySelector("[data-ref]")?.getAttribute("data-ref") ?? "",
+        )) ?? ""
+      );
+    } catch {
+      return "";
+    }
+  }
+
+  /** Shows that the QR was scanned, and gives WhatsApp a limited time to finish logging in. */
+  private waitForLogin(client: Client): void {
+    if (this.status === "CONNECTED") return;
+    this.status = "AUTHENTICATING";
+    this.error = undefined;
+    this.qrDataUrl = null;
+    this.pairingCode = null;
+    this.clearAuthTimer();
+    this.authTimer = setTimeout(() => void this.loginStalled(client), AUTH_TIMEOUT_MS);
+  }
+
+  /** Retries a stalled login once, which reuses the saved login; then gives up with a clear message. */
+  private async loginStalled(client: Client): Promise<void> {
+    this.authTimer = null;
+    if (this.client !== client || this.status !== "AUTHENTICATING") return;
+
+    if (this.authRetried) {
+      await this.fail(client, AUTH_STALLED_MESSAGE);
+      return;
+    }
+    this.authRetried = true;
+    await this.fail(client, AUTH_STALLED_MESSAGE);
+    // Unless something else happened meanwhile, try once more with the saved login.
+    if (this.client === null && this.error === AUTH_STALLED_MESSAGE) await this.connect({}, true);
+  }
+
+  private clearAuthTimer(): void {
+    if (this.authTimer) clearTimeout(this.authTimer);
+    this.authTimer = null;
   }
 
   /**
@@ -481,6 +570,8 @@ export class WhatsAppWebProvider implements MessagingProvider {
     this.initialization = null;
     this.client = null;
     this.loginPageClient = null;
+    this.paintedQrClient = null;
+    this.clearAuthTimer();
   }
 
   private errorMessage(error: unknown): string {
@@ -493,7 +584,9 @@ export class WhatsAppWebProvider implements MessagingProvider {
     for (let attempt = 1; attempt <= maximumAttempts; attempt += 1) {
       try {
         if (!this.accountCountryCode) {
-          this.accountCountryCode = await client.getCountryCode(client.info.wid.user);
+          const user = client.info?.wid?.user;
+          if (!user) throw new Error("WhatsApp is still loading your account. Wait a moment and try again.");
+          this.accountCountryCode = await client.getCountryCode(user);
         }
 
         for (const candidate of recipientNumberCandidates(phone, this.accountCountryCode)) {
