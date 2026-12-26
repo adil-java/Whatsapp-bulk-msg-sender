@@ -251,19 +251,28 @@ function isLinked() {
   return Boolean(provider?.isLinked?.()) || fs.existsSync(path.join(DATA_DIR, "linked"));
 }
 
-/** Closes Chrome; with logout, also unlinks WhatsApp and deletes the saved login. */
+/**
+ * Closes Chrome; with logout, also unlinks WhatsApp on the phone and deletes the
+ * saved login. Returns false when the phone could not be told.
+ */
 async function stopWhatsApp(logout) {
   const provider = globalThis.whatsappProvider;
   if (provider) {
-    if (logout) await provider.logOut();
-    else await provider.shutdown();
-    return;
+    if (!logout) {
+      await provider.shutdown();
+      return true;
+    }
+    const { unlinkedOnPhone } = await provider.logOut();
+    await provider.shutdown();
+    return unlinkedOnPhone;
   }
   // WhatsApp was not started in this session; only the saved login is left.
   if (logout) {
     fs.rmSync(path.join(DATA_DIR, "linked"), { force: true });
     fs.rmSync(path.join(DATA_DIR, "session-demo"), { recursive: true, force: true });
+    return false;
   }
+  return true;
 }
 
 /**
@@ -281,12 +290,9 @@ async function requestQuit() {
     let logout = linked && settings.WHATSAPP_ON_QUIT === "logout";
     const parent = mainWindow?.isVisible() ? mainWindow : undefined;
     const busyDetail = "Quitting stops them. Unsent messages will not go out.";
-    const connected = globalThis.whatsappProvider?.getSnapshot?.().status === "CONNECTED";
     const linkDetail =
       "Stay linked: the app opens connected next time, with no QR scan.\n" +
-      (connected
-        ? "Log out: removes this computer from Linked devices on your phone and deletes the login from this computer."
-        : "Log out: deletes the login from this computer. WhatsApp is not connected right now, so also remove this computer under Linked devices on your phone.");
+      "Log out: removes this computer from Linked devices on your phone and deletes the login from this computer.";
 
     if (ask) {
       const buttons = busy
@@ -320,11 +326,23 @@ async function requestQuit() {
     }
 
     quitting = true;
-    mainWindow?.hide();
+    // Logging out can take a little while: WhatsApp may need to reconnect first so
+    // it can be told. The window stays up meanwhile, showing the connection status.
+    if (!logout) mainWindow?.hide();
+    let unlinked = true;
     try {
-      await stopWhatsApp(logout);
+      unlinked = await stopWhatsApp(logout);
     } catch {
-      // Quit anyway; the leftover Chrome is closed when the app exits.
+      unlinked = !logout;
+    }
+    if (!unlinked) {
+      await dialog.showMessageBox(mainWindow?.isVisible() ? mainWindow : undefined, {
+        type: "warning",
+        buttons: ["OK"],
+        title: "Remove this computer on your phone",
+        message: "Logged out on this computer, but WhatsApp could not be reached to unlink it.",
+        detail: "On your phone, open WhatsApp → Settings → Linked devices, tap this computer and choose Log out.",
+      });
     }
     app.quit();
   } finally {

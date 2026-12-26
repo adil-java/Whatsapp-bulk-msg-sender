@@ -26,6 +26,10 @@ const WEB_VERSION_DIR = path.join(SESSION_DATA_PATH, "web-version");
 // After the QR is scanned, WhatsApp normally confirms within a few seconds and
 // loads the account within a minute. Past this, linking has stalled.
 const AUTH_TIMEOUT_MS = 120_000;
+// WhatsApp unlinks in the background after logout is asked for; wait this long for it.
+const LOGOUT_CONFIRM_MS = 15_000;
+// To unlink while not connected, the app first reconnects with the saved login.
+const LOGOUT_RECONNECT_MS = 60_000;
 const AUTH_STALLED_MESSAGE =
   "WhatsApp did not finish linking. WhatsApp may have changed WhatsApp Web: check for an update of this app, then click Retry connection.";
 
@@ -185,8 +189,14 @@ export class WhatsAppWebProvider implements MessagingProvider {
     // Do not await it here or the connect API would block before the QR is scanned.
   }
 
-  async disconnect(): Promise<void> {
+  /**
+   * Logs out: unlinks this computer on the phone and deletes the saved login.
+   * Returns false when WhatsApp could not be told, so the device is still listed
+   * under Linked devices on the phone.
+   */
+  async disconnect(): Promise<boolean> {
     const client = this.client;
+    const connected = this.status === "CONNECTED";
     this.client = null;
     this.initialization = null;
     this.connectAttempt += 1;
@@ -200,14 +210,80 @@ export class WhatsAppWebProvider implements MessagingProvider {
     this.error = undefined;
     this.status = "DISCONNECTED";
 
+    let unlinked = false;
     if (client) {
+      if (connected) unlinked = await this.unlinkOnPhone(client);
       try {
-        // logout() removes the saved session so the next connect requires a fresh QR scan.
-        await client.logout();
+        await client.destroy();
       } catch {
-        // logout may fail if the connection was already lost; proceed to destroy anyway.
+        // Already closed.
       }
-      await client.destroy();
+    }
+    this.removeSavedLogin();
+    // Shown on the page until the next connect.
+    if (connected && !unlinked) {
+      this.error =
+        "Logged out on this computer, but WhatsApp did not confirm it. On your phone, open Linked devices and remove this computer.";
+    }
+    return unlinked;
+  }
+
+  /**
+   * Asks WhatsApp to remove this computer from Linked devices, then waits until it
+   * has. WhatsApp sends the request from a background worker and returns at once,
+   * so closing Chrome straight away can lose it.
+   */
+  private async unlinkOnPhone(client: Client): Promise<boolean> {
+    const page = client.pupPage;
+    if (!page) return false;
+    try {
+      await page.evaluate(() => {
+        type Bus = { triggerLogout?: () => void };
+        type Socket = { logout?: () => void };
+        const whatsAppRequire = (window as unknown as { require(name: string): unknown }).require;
+        const bus = (whatsAppRequire("WAWebBackendEventBus") as { BackendEventBus?: Bus } | null)?.BackendEventBus;
+        if (bus?.triggerLogout) bus.triggerLogout();
+        else (whatsAppRequire("WAWebSocketModel") as { Socket?: Socket } | null)?.Socket?.logout?.();
+      });
+    } catch {
+      return false;
+    }
+
+    const deadline = Date.now() + LOGOUT_CONFIRM_MS;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      // Once unlinked, WhatsApp closes the session or reloads to its QR screen.
+      if (!client.pupBrowser?.isConnected()) return true;
+      try {
+        const done = await page.evaluate(() => {
+          const whatsAppRequire = (window as unknown as { require?(name: string): unknown }).require;
+          const state = (
+            whatsAppRequire?.("WAWebBackendEventBus") as { BackendEventBus?: { socketState?: string } } | null
+          )?.BackendEventBus?.socketState;
+          return state === "UNPAIRED" || state === "UNPAIRED_IDLE" || Boolean(document.querySelector("[data-ref]"));
+        });
+        if (done) return true;
+      } catch {
+        // The page reloads after logging out; look again.
+      }
+    }
+    return false;
+  }
+
+  private removeSavedLogin(): void {
+    this.setLinked(false);
+    try {
+      // Windows can hold Chrome's files for a moment after it closes.
+      rmSync(SESSION_PROFILE_DIR, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+    } catch {
+      // Without the link marker the leftover files are not used to reconnect.
+    }
+  }
+
+  private async waitForStatus(done: (status: WhatsAppStatus) => boolean, timeoutMs: number): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (!done(this.status) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
     }
   }
 
@@ -250,23 +326,24 @@ export class WhatsAppWebProvider implements MessagingProvider {
   }
 
   /**
-   * Unlinks this computer from WhatsApp and deletes the saved login. When not
-   * connected, WhatsApp cannot be told, so only the login on this computer is
-   * removed; the phone then lists the device until it is removed there.
+   * Logs out for the desktop app's quit question. When WhatsApp is not connected
+   * (still starting, or closed to save memory), it first reconnects with the saved
+   * login, because only a connected session can unlink itself on the phone.
    */
   async logOut(): Promise<{ unlinkedOnPhone: boolean }> {
-    const unlinkedOnPhone = this.status === "CONNECTED" && this.client !== null;
-    if (unlinkedOnPhone) {
-      await Promise.race([this.disconnect(), new Promise((resolve) => setTimeout(resolve, 10_000))]);
+    this.sleeping = false;
+    if (this.status !== "CONNECTED" && existsSync(LINKED_MARKER)) {
+      if (!this.initialization) void this.connect();
+      // A QR or code request means the saved login no longer works: nothing to unlink.
+      await this.waitForStatus(
+        (status) => status === "CONNECTED" || status === "QR_REQUIRED" || status === "CODE_REQUIRED" || status === "ERROR",
+        LOGOUT_RECONNECT_MS,
+      );
     }
-    await this.shutdown();
-    this.setLinked(false);
-    try {
-      rmSync(SESSION_PROFILE_DIR, { recursive: true, force: true });
-    } catch {
-      // Chrome may still hold a file for a moment; it holds no use without the link marker.
-    }
-    return { unlinkedOnPhone };
+    // WhatsApp refused the saved login, so the phone has already dropped this computer.
+    const alreadyUnlinked = this.status === "QR_REQUIRED" || this.status === "CODE_REQUIRED";
+    const unlinked = await this.disconnect();
+    return { unlinkedOnPhone: unlinked || alreadyUnlinked };
   }
 
   /** Closes Chrome while the desktop window is hidden and nothing is sending. */
