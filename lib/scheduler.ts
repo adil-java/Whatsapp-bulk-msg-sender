@@ -2,36 +2,39 @@ import "server-only";
 
 import { campaigns } from "@/lib/campaigns";
 import { getMessageDelayMs } from "@/lib/config";
-import type { Attachment } from "@/lib/attachment-limits";
+import { campaignFileIds } from "@/lib/campaign-files";
+import { deleteFiles, type StoredFile } from "@/lib/file-store";
 import type { Recipient, ScheduledCampaign } from "@/lib/types";
 
 class Scheduler {
   private static readonly MAX_TIMEOUT_MS = 2_147_483_647;
   private schedules = new Map<string, ScheduledCampaign>();
   private timers = new Map<string, NodeJS.Timeout>();
-  // Kept apart from the entries, so listing schedules does not copy attachments.
-  private attachments = new Map<string, Attachment>();
+  // The files every contact gets, kept apart so listing schedules does not show them.
+  private sharedFiles = new Map<string, StoredFile[]>();
 
   schedule(
-    recipients: Recipient[],
+    recipients: Array<Recipient & { fileName?: string }>,
     message: string,
     scheduledAt: Date,
     delayMs: number,
-    attachment?: Attachment,
+    shared: StoredFile[] = [],
   ): ScheduledCampaign {
+    const personalFiles = recipients.some((recipient) => recipient.fileId);
     const entry: ScheduledCampaign = {
       id: crypto.randomUUID(),
       recipients,
       message,
       delayMs,
-      ...(attachment ? { attachmentName: attachment.filename } : {}),
+      ...(shared.length > 0 ? { files: shared.map((file) => file.filename) } : {}),
+      ...(personalFiles ? { personalFiles } : {}),
       scheduledAt: scheduledAt.toISOString(),
       createdAt: new Date().toISOString(),
       status: "SCHEDULED",
     };
 
     this.schedules.set(entry.id, entry);
-    if (attachment) this.attachments.set(entry.id, attachment);
+    this.sharedFiles.set(entry.id, shared);
     this.arm(entry.id);
     return structuredClone(entry);
   }
@@ -63,7 +66,8 @@ class Scheduler {
       throw new Error("This schedule has already started. Edit its messages in the campaign list instead.");
     }
     if (changes.message !== undefined) {
-      if (!changes.message && !this.attachments.has(id)) throw new Error("The message cannot be empty.");
+      const hasFiles = (this.sharedFiles.get(id)?.length ?? 0) > 0 || Boolean(entry.personalFiles);
+      if (!changes.message && !hasFiles) throw new Error("The message cannot be empty.");
       entry.message = changes.message;
     }
     if (changes.scheduledAt) {
@@ -84,7 +88,9 @@ class Scheduler {
     if (timer) clearTimeout(timer);
     this.timers.delete(id);
     this.schedules.delete(id);
-    this.attachments.delete(id);
+    const shared = (this.sharedFiles.get(id) ?? []).map((file) => file.id);
+    deleteFiles(campaignFileIds(shared, entry.recipients));
+    this.sharedFiles.delete(id);
     return true;
   }
 
@@ -98,10 +104,10 @@ class Scheduler {
       entry.recipients,
       entry.message,
       entry.delayMs || getMessageDelayMs(),
-      this.attachments.get(id),
+      this.sharedFiles.get(id),
     );
-    // The campaign now holds the attachment.
-    this.attachments.delete(id);
+    // The campaign now holds the files, and deletes them when it finishes.
+    this.sharedFiles.delete(id);
     entry.campaignId = campaign.id;
     entry.results = campaign.results;
   }

@@ -374,7 +374,12 @@ export class WhatsAppWebProvider implements MessagingProvider {
     return this.qrDataUrl;
   }
 
-  async sendMessage(phone: string, message: string, attachment?: Attachment): Promise<void> {
+  /**
+   * Sends the message to one contact. With files, each file is its own WhatsApp
+   * message: the text is the caption of the first, and the others follow after a
+   * short pause. Images and videos show in the chat; other files arrive as documents.
+   */
+  async sendMessage(phone: string, message: string, attachments: Attachment[] = []): Promise<void> {
     if (this.status !== "CONNECTED" || !this.client) {
       throw new Error("WhatsApp is not connected.");
     }
@@ -387,24 +392,30 @@ export class WhatsAppWebProvider implements MessagingProvider {
       );
     }
 
+    let sentFiles = 0;
     try {
-      if (attachment) {
-        // The text goes out as the file's caption, in one WhatsApp message. Images and
-        // videos show in the chat; everything else arrives as a document to open.
-        const media = new MessageMedia(attachment.mimetype, attachment.data, attachment.filename);
-        await client.sendMessage(recipientId, media, {
-          ...(message ? { caption: message } : {}),
-          ...(attachment.kind === "document" ? { sendMediaAsDocument: true } : {}),
-        });
-      } else {
+      if (attachments.length === 0) {
         await client.sendMessage(recipientId, message);
       }
+      for (const [index, attachment] of attachments.entries()) {
+        if (index > 0) await new Promise((resolve) => setTimeout(resolve, 2_000 + Math.random() * 2_000));
+        const media = new MessageMedia(attachment.mimetype, attachment.data, attachment.filename);
+        await client.sendMessage(recipientId, media, {
+          ...(index === 0 && message ? { caption: message } : {}),
+          ...(attachment.kind === "document" ? { sendMediaAsDocument: true } : {}),
+        });
+        sentFiles += 1;
+      }
     } catch (error) {
+      // Say what already arrived, so nobody is sent the same file twice by hand.
+      const partly =
+        sentFiles > 0 ? ` ${sentFiles} of ${attachments.length} files had already been sent to this contact.` : "";
       if (this.isTransientFrameError(error)) {
         throw new Error(
-          "WhatsApp Web reloaded while sending. Wait a moment and retry this recipient; the app will not auto-retry to avoid a duplicate message.",
+          `WhatsApp Web reloaded while sending. Wait a moment and retry this recipient; the app will not auto-retry to avoid a duplicate message.${partly}`,
         );
       }
+      if (partly) throw new Error(`${this.errorMessage(error)}${partly}`);
       throw error;
     }
   }

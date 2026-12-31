@@ -1,7 +1,8 @@
 import "server-only";
 
 import { applyCampaignEdit, type CampaignEdit } from "@/lib/campaign-edits";
-import type { Attachment } from "@/lib/attachment-limits";
+import { campaignFileIds } from "@/lib/campaign-files";
+import { deleteFiles, loadFile, type StoredFile } from "@/lib/file-store";
 import type { Recipient, SendCampaign } from "@/lib/types";
 import { getMessageDelayMs } from "@/lib/config";
 import { personalizeMessage } from "@/lib/message-template";
@@ -18,26 +19,38 @@ const FINISHED_CAMPAIGNS_KEPT = 20;
 class CampaignService {
   constructor(
     private readonly campaigns: Map<string, SendCampaign>,
-    // Kept apart from the campaign, so status checks do not copy the attachment each time.
-    private readonly attachments: Map<string, Attachment>,
+    // Ids of the files every contact gets, kept apart so the page never sees them.
+    private readonly sharedFiles: Map<string, string[]>,
     private readonly queue: CampaignQueue,
   ) {}
 
-  start(recipients: Recipient[], message: string, delayMs: number, attachment?: Attachment): SendCampaign {
+  start(
+    recipients: Array<Recipient & { fileName?: string }>,
+    message: string,
+    delayMs: number,
+    shared: StoredFile[] = [],
+  ): SendCampaign {
     const waiting = [...this.campaigns.values()].some((other) => other.status !== "COMPLETED");
+    const personalFiles = recipients.some((recipient) => recipient.fileId);
     const campaign: SendCampaign = {
       id: crypto.randomUUID(),
       message,
       delayMs,
-      ...(attachment ? { attachmentName: attachment.filename } : {}),
+      ...(shared.length > 0 ? { files: shared.map((file) => file.filename) } : {}),
+      ...(personalFiles ? { personalFiles } : {}),
       createdAt: new Date().toISOString(),
       // Starts once every campaign added before it has finished.
       status: waiting ? "QUEUED" : "PROCESSING",
-      results: recipients.map(({ phone, name }) => ({ phone, ...(name ? { name } : {}), status: "PENDING" })),
+      results: recipients.map(({ phone, name, fileId, fileName }) => ({
+        phone,
+        ...(name ? { name } : {}),
+        ...(fileId ? { fileId, fileName } : {}),
+        status: "PENDING",
+      })),
     };
 
     this.campaigns.set(campaign.id, campaign);
-    if (attachment) this.attachments.set(campaign.id, attachment);
+    this.sharedFiles.set(campaign.id, shared.map((file) => file.id));
     this.queue.tail = this.queue.tail.then(() => this.process(campaign)).catch(() => undefined);
     this.prune();
     return structuredClone(campaign);
@@ -59,7 +72,8 @@ class CampaignService {
   edit(id: string, edit: CampaignEdit): SendCampaign {
     const campaign = this.campaigns.get(id);
     if (!campaign) throw new Error("Campaign not found.");
-    applyCampaignEdit(campaign, edit, this.attachments.has(id));
+    const hasFiles = (this.sharedFiles.get(id)?.length ?? 0) > 0 || Boolean(campaign.personalFiles);
+    applyCampaignEdit(campaign, edit, hasFiles);
     return structuredClone(campaign);
   }
 
@@ -79,7 +93,8 @@ class CampaignService {
     } finally {
       // Always finish, so the next queued campaign can start.
       delete campaign.nextSendAt;
-      this.attachments.delete(campaign.id);
+      deleteFiles(campaignFileIds(this.sharedFiles.get(campaign.id) ?? [], campaign.results));
+      this.sharedFiles.delete(campaign.id);
       campaign.status = "COMPLETED";
       campaign.completedAt = new Date().toISOString();
     }
@@ -87,12 +102,14 @@ class CampaignService {
 
   private async sendAll(campaign: SendCampaign): Promise<void> {
     const delayMs = campaign.delayMs || getMessageDelayMs();
-    const attachment = this.attachments.get(campaign.id);
+    const shared = this.sharedFiles.get(campaign.id) ?? [];
 
     for (let index = 0; index < campaign.results.length; index += 1) {
       const result = campaign.results[index];
       // Removed (or cancelled) before its turn.
       if (result.status !== "PENDING") continue;
+      // Their own file first, then the files everyone gets; each is one WhatsApp message.
+      const fileIds = [...(result.fileId ? [result.fileId] : []), ...shared];
 
       try {
         await sendPacer.run(
@@ -105,12 +122,13 @@ class CampaignService {
             await whatsapp.sendMessage(
               result.phone,
               personalizeMessage(campaign.message, result.name),
-              attachment,
+              fileIds.map(loadFile),
             );
           },
           (startsAt) => {
             campaign.nextSendAt = startsAt.toISOString();
           },
+          Math.max(fileIds.length, 1),
         );
         result.status = "SENT";
       } catch (error) {
@@ -134,7 +152,7 @@ class CampaignService {
 
 const globalForCampaigns = globalThis as typeof globalThis & {
   campaignStore?: Map<string, SendCampaign>;
-  campaignAttachments?: Map<string, Attachment>;
+  campaignFiles?: Map<string, string[]>;
   campaignQueue?: CampaignQueue;
 };
 
@@ -145,6 +163,6 @@ const campaignStore =
 // the current WhatsApp module, while keeping campaign results in shared state.
 export const campaigns = new CampaignService(
   campaignStore,
-  globalForCampaigns.campaignAttachments ?? (globalForCampaigns.campaignAttachments = new Map<string, Attachment>()),
+  globalForCampaigns.campaignFiles ?? (globalForCampaigns.campaignFiles = new Map<string, string[]>()),
   globalForCampaigns.campaignQueue ?? (globalForCampaigns.campaignQueue = { tail: Promise.resolve() }),
 );

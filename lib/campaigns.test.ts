@@ -3,21 +3,28 @@ import { SendPacer } from "./send-pacer";
 
 // A fake WhatsApp that records what it would send, and a pacer that does not wait.
 const sent: string[] = [];
+const deleted: string[] = [];
+const pacer = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/whatsapp", () => ({
   whatsapp: {
-    sendMessage: async (phone: string, message: string) => {
+    sendMessage: async (phone: string, message: string, files: Array<{ filename: string }> = []) => {
       await new Promise((resolve) => setTimeout(resolve, 5));
-      sent.push(`${phone}:${message}`);
+      sent.push(`${phone}:${message}${files.map((file) => `+${file.filename}`).join("")}`);
     },
   },
 }));
-vi.mock("@/lib/send-queue", () => ({
-  sendPacer: new SendPacer({
+vi.mock("@/lib/file-store", () => ({
+  loadFile: (id: string) => ({ data: "", mimetype: "application/pdf", filename: `${id}.pdf`, kind: "document" }),
+  deleteFiles: (ids: string[]) => deleted.push(...ids),
+}));
+vi.mock("@/lib/send-queue", () => {
+  pacer.current = new SendPacer({
     limits: () => ({ batchSize: 100, batchPauseMs: 60_000, dailyLimit: 1000 }),
     sleep: async () => undefined,
-  }),
-}));
+  });
+  return { sendPacer: pacer.current };
+});
 
 async function load() {
   const globals = globalThis as Record<string, unknown>;
@@ -34,6 +41,29 @@ const done = async (campaigns: Awaited<ReturnType<typeof load>>, id: string) =>
 describe("campaign queue", () => {
   beforeEach(() => {
     sent.length = 0;
+    deleted.length = 0;
+  });
+
+  it("sends each contact their own file first, then the shared files, and deletes them after", async () => {
+    const campaigns = await load();
+    const before = (pacer.current as SendPacer).sentInLastDay();
+    const campaign = campaigns.start(
+      [
+        { phone: "923001111111", name: "Ali", fileId: "ali", fileName: "Ali.pdf" },
+        { phone: "923002222222", name: "Sara", fileId: "sara", fileName: "Sara.pdf" },
+      ],
+      "Hi {recipient name}",
+      10_000,
+      [{ id: "menu", filename: "menu.pdf", mimetype: "application/pdf", kind: "document", size: 1 }],
+    );
+    expect(campaign).toMatchObject({ files: ["menu.pdf"], personalFiles: true });
+    expect(campaign.results[0]).toMatchObject({ fileName: "Ali.pdf" });
+
+    await done(campaigns, campaign.id);
+    expect(sent).toEqual(["923001111111:Hi Ali+ali.pdf+menu.pdf", "923002222222:Hi Sara+sara.pdf+menu.pdf"]);
+    // Two files each: four messages towards the daily limit.
+    expect((pacer.current as SendPacer).sentInLastDay() - before).toBe(4);
+    expect(deleted.sort()).toEqual(["ali", "menu", "sara"]);
   });
 
   it("runs a campaign added while another is sending after it, not alongside it", async () => {

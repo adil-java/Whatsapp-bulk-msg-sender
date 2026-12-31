@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { campaigns } from "@/lib/campaigns";
 import { getMaxRecipients, parseMessageDelayMs, requireConsent } from "@/lib/config";
-import { parseAttachment } from "@/lib/attachment";
+import { resolveCampaignFiles } from "@/lib/campaign-files";
 import { normalizeRecipientList } from "@/lib/recipients";
 import { whatsapp } from "@/lib/whatsapp";
 
@@ -20,17 +20,17 @@ export async function POST(request: Request) {
       message?: unknown;
       delaySeconds?: unknown;
       consentConfirmed?: unknown;
-      attachment?: unknown;
+      files?: unknown;
     };
     const message = typeof body.message === "string" ? body.message.trim() : "";
-    const attachment = parseAttachment(body.attachment);
-    if (!message && !attachment) throw new Error("Add a message or an attachment.");
     if (whatsapp.getSnapshot().status !== "CONNECTED") throw new Error("WhatsApp is not connected.");
 
     requireConsent(body.consentConfirmed);
-    const recipients = normalizeRecipientList(body.recipients, getMaxRecipients());
+    const files = resolveCampaignFiles(body.files, normalizeRecipientList(body.recipients, getMaxRecipients()));
+    const hasFiles = files.shared.length > 0 || files.recipients.some((recipient) => recipient.fileId);
+    if (!message && !hasFiles) throw new Error("Add a message or a file.");
     const delayMs = parseMessageDelayMs(body.delaySeconds);
-    const campaign = campaigns.start(recipients, message, delayMs, attachment);
+    const campaign = campaigns.start(files.recipients, message, delayMs, files.shared);
     return NextResponse.json(campaign, { status: 202 });
   } catch (error) {
     return NextResponse.json(

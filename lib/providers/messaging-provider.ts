@@ -7,6 +7,6 @@ export interface MessagingProvider {
   disconnect(): Promise<boolean>;
   getSnapshot(): ConnectionSnapshot;
   getQrDataUrl(): string | null;
-  sendMessage(phone: string, message: string, attachment?: Attachment): Promise<void>;
+  sendMessage(phone: string, message: string, attachments?: Attachment[]): Promise<void>;
 }
 
