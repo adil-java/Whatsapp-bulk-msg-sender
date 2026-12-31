@@ -43,14 +43,14 @@ function parseIndex(value: unknown): number {
  * Applies an edit in place. Only messages still PENDING can change: one that is
  * sending or already sent is left alone, so nobody gets a different or second message.
  */
-export function applyCampaignEdit(campaign: SendCampaign, edit: CampaignEdit, hasImage: boolean): void {
+export function applyCampaignEdit(campaign: SendCampaign, edit: CampaignEdit, hasAttachment: boolean): void {
   if (campaign.status === "COMPLETED") throw new Error("This campaign has finished; nothing is left to change.");
   const pending = campaign.results.filter((result) => result.status === "PENDING");
 
   switch (edit.action) {
     case "message": {
       if (pending.length === 0) throw new Error("Every message has already gone out.");
-      if (!edit.message && !hasImage) throw new Error("The message cannot be empty.");
+      if (!edit.message && !hasAttachment) throw new Error("The message cannot be empty.");
       campaign.message = edit.message;
       return;
     }

@@ -22,7 +22,7 @@ vi.mock("@/lib/send-queue", () => ({
 async function load() {
   const globals = globalThis as Record<string, unknown>;
   delete globals.campaignStore;
-  delete globals.campaignImages;
+  delete globals.campaignAttachments;
   delete globals.campaignQueue;
   vi.resetModules();
   return (await import("./campaigns")).campaigns;

@@ -1,4 +1,4 @@
-import type { ImageAttachment } from "@/lib/image-limits";
+import type { Attachment } from "@/lib/attachment-limits";
 import type { ConnectionSnapshot } from "@/lib/types";
 
 export interface MessagingProvider {
@@ -7,6 +7,6 @@ export interface MessagingProvider {
   disconnect(): Promise<boolean>;
   getSnapshot(): ConnectionSnapshot;
   getQrDataUrl(): string | null;
-  sendMessage(phone: string, message: string, image?: ImageAttachment): Promise<void>;
+  sendMessage(phone: string, message: string, attachment?: Attachment): Promise<void>;
 }
 

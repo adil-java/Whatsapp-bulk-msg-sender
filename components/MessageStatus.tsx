@@ -104,7 +104,7 @@ export function MessageStatus({ campaign, onChanged }: MessageStatusProps) {
           </p>
           <p className="mt-0.5 text-sm text-slate-500">
             {summary}
-            {campaign.imageName ? ` · With image: ${campaign.imageName}` : ""}
+            {campaign.attachmentName ? ` · With file: ${campaign.attachmentName}` : ""}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -141,7 +141,7 @@ export function MessageStatus({ campaign, onChanged }: MessageStatusProps) {
       <div className="mt-4 rounded-xl bg-slate-50 p-3">
         {editingMessage === null ? (
           <div className="flex items-start justify-between gap-3">
-            <p className="whitespace-pre-wrap text-sm text-slate-700">{campaign.message || "(image only)"}</p>
+            <p className="whitespace-pre-wrap text-sm text-slate-700">{campaign.message || "(file only)"}</p>
             {canEdit && (
               <button
                 type="button"

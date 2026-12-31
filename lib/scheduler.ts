@@ -2,36 +2,36 @@ import "server-only";
 
 import { campaigns } from "@/lib/campaigns";
 import { getMessageDelayMs } from "@/lib/config";
-import type { ImageAttachment } from "@/lib/image-limits";
+import type { Attachment } from "@/lib/attachment-limits";
 import type { Recipient, ScheduledCampaign } from "@/lib/types";
 
 class Scheduler {
   private static readonly MAX_TIMEOUT_MS = 2_147_483_647;
   private schedules = new Map<string, ScheduledCampaign>();
   private timers = new Map<string, NodeJS.Timeout>();
-  // Kept apart from the entries, so listing schedules does not copy images.
-  private images = new Map<string, ImageAttachment>();
+  // Kept apart from the entries, so listing schedules does not copy attachments.
+  private attachments = new Map<string, Attachment>();
 
   schedule(
     recipients: Recipient[],
     message: string,
     scheduledAt: Date,
     delayMs: number,
-    image?: ImageAttachment,
+    attachment?: Attachment,
   ): ScheduledCampaign {
     const entry: ScheduledCampaign = {
       id: crypto.randomUUID(),
       recipients,
       message,
       delayMs,
-      ...(image ? { imageName: image.filename } : {}),
+      ...(attachment ? { attachmentName: attachment.filename } : {}),
       scheduledAt: scheduledAt.toISOString(),
       createdAt: new Date().toISOString(),
       status: "SCHEDULED",
     };
 
     this.schedules.set(entry.id, entry);
-    if (image) this.images.set(entry.id, image);
+    if (attachment) this.attachments.set(entry.id, attachment);
     this.arm(entry.id);
     return structuredClone(entry);
   }
@@ -63,7 +63,7 @@ class Scheduler {
       throw new Error("This schedule has already started. Edit its messages in the campaign list instead.");
     }
     if (changes.message !== undefined) {
-      if (!changes.message && !this.images.has(id)) throw new Error("The message cannot be empty.");
+      if (!changes.message && !this.attachments.has(id)) throw new Error("The message cannot be empty.");
       entry.message = changes.message;
     }
     if (changes.scheduledAt) {
@@ -84,7 +84,7 @@ class Scheduler {
     if (timer) clearTimeout(timer);
     this.timers.delete(id);
     this.schedules.delete(id);
-    this.images.delete(id);
+    this.attachments.delete(id);
     return true;
   }
 
@@ -98,10 +98,10 @@ class Scheduler {
       entry.recipients,
       entry.message,
       entry.delayMs || getMessageDelayMs(),
-      this.images.get(id),
+      this.attachments.get(id),
     );
-    // The campaign now holds the image.
-    this.images.delete(id);
+    // The campaign now holds the attachment.
+    this.attachments.delete(id);
     entry.campaignId = campaign.id;
     entry.results = campaign.results;
   }

@@ -8,7 +8,7 @@ import QRCode from "qrcode";
 import { Client, LocalAuth, MessageMedia } from "whatsapp-web.js";
 import { browserEnvironment, findBrowserExecutable, linkedDeviceIdentity } from "@/lib/browser-path";
 import { getDataDir } from "@/lib/data-dir";
-import type { ImageAttachment } from "@/lib/image-limits";
+import type { Attachment } from "@/lib/attachment-limits";
 import type { MessagingProvider } from "@/lib/providers/messaging-provider";
 import { recipientNumberCandidates } from "@/lib/recipient-candidates";
 import type { ConnectionSnapshot, WhatsAppStatus } from "@/lib/types";
@@ -374,7 +374,7 @@ export class WhatsAppWebProvider implements MessagingProvider {
     return this.qrDataUrl;
   }
 
-  async sendMessage(phone: string, message: string, image?: ImageAttachment): Promise<void> {
+  async sendMessage(phone: string, message: string, attachment?: Attachment): Promise<void> {
     if (this.status !== "CONNECTED" || !this.client) {
       throw new Error("WhatsApp is not connected.");
     }
@@ -388,10 +388,14 @@ export class WhatsAppWebProvider implements MessagingProvider {
     }
 
     try {
-      if (image) {
-        // The text goes out as the image's caption, in one WhatsApp message.
-        const media = new MessageMedia(image.mimetype, image.data, image.filename);
-        await client.sendMessage(recipientId, media, message ? { caption: message } : undefined);
+      if (attachment) {
+        // The text goes out as the file's caption, in one WhatsApp message. Images and
+        // videos show in the chat; everything else arrives as a document to open.
+        const media = new MessageMedia(attachment.mimetype, attachment.data, attachment.filename);
+        await client.sendMessage(recipientId, media, {
+          ...(message ? { caption: message } : {}),
+          ...(attachment.kind === "document" ? { sendMediaAsDocument: true } : {}),
+        });
       } else {
         await client.sendMessage(recipientId, message);
       }

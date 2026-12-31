@@ -8,7 +8,16 @@ import {
   MIN_MESSAGE_DELAY_SECONDS,
 } from "@/lib/config";
 import { estimateCampaignMs, formatDuration, type SendingUsage } from "@/lib/estimate";
-import { ALLOWED_IMAGE_TYPES, MAX_IMAGE_BYTES, type ImageAttachment } from "@/lib/image-limits";
+import {
+  ACCEPTED_EXTENSIONS,
+  ACCEPTED_SUMMARY,
+  MAX_FILE_BYTES,
+  MAX_IMAGE_BYTES,
+  fileTypeOf,
+  formatBytes,
+  maxBytesFor,
+  type Attachment,
+} from "@/lib/attachment-limits";
 import { RECIPIENT_NAME_TAG } from "@/lib/message-template";
 import { normalizePhoneNumber } from "@/lib/phone";
 import type { Recipient, SendCampaign, WhatsAppStatus } from "@/lib/types";
@@ -43,8 +52,10 @@ export function MessageForm({ connectionStatus, usage, onCampaign, onScheduled }
   const [time, setTime] = useState("");
   const [delaySeconds, setDelaySeconds] = useState(DEFAULT_MESSAGE_DELAY_SECONDS);
   const [consentConfirmed, setConsentConfirmed] = useState(false);
-  const [image, setImage] = useState<(ImageAttachment & { previewUrl: string }) | null>(null);
-  const imageInputRef = useRef<HTMLInputElement>(null);
+  const [attachment, setAttachment] = useState<(Attachment & { previewUrl?: string; size: number; label: string }) | null>(
+    null,
+  );
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const delayIsValid =
     Number.isInteger(delaySeconds) &&
     delaySeconds >= MIN_MESSAGE_DELAY_SECONDS &&
@@ -68,34 +79,41 @@ export function MessageForm({ connectionStatus, usage, onCampaign, onScheduled }
     }
   });
 
-  function chooseImage(file: File | undefined) {
+  function chooseFile(file: File | undefined) {
     if (!file) return;
-    if (!ALLOWED_IMAGE_TYPES.includes(file.type as ImageAttachment["mimetype"])) {
-      setFeedback("Choose a JPG, PNG or WebP image.");
+    const type = fileTypeOf(file.name);
+    if (!type) {
+      setFeedback(`This kind of file cannot be sent. Choose ${ACCEPTED_SUMMARY}.`);
+      if (fileInputRef.current) fileInputRef.current.value = "";
       return;
     }
-    if (file.size > MAX_IMAGE_BYTES) {
-      setFeedback(`The image must be ${MAX_IMAGE_BYTES / 1024 / 1024} MB or smaller.`);
+    const limit = maxBytesFor(type.kind);
+    if (file.size > limit) {
+      setFeedback(`${type.kind === "image" ? "Images" : "Files"} must be ${formatBytes(limit)} or smaller; this one is ${formatBytes(file.size)}.`);
+      if (fileInputRef.current) fileInputRef.current.value = "";
       return;
     }
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = String(reader.result);
-      setImage({
+      setAttachment({
         data: dataUrl.slice(dataUrl.indexOf(",") + 1),
-        mimetype: file.type as ImageAttachment["mimetype"],
+        mimetype: type.mimetype,
         filename: file.name,
-        previewUrl: dataUrl,
+        kind: type.kind,
+        size: file.size,
+        label: type.label,
+        ...(type.kind === "image" ? { previewUrl: dataUrl } : {}),
       });
       setFeedback(null);
     };
-    reader.onerror = () => setFeedback("The image could not be read.");
+    reader.onerror = () => setFeedback("The file could not be read.");
     reader.readAsDataURL(file);
   }
 
-  function removeImage() {
-    setImage(null);
-    if (imageInputRef.current) imageInputRef.current.value = "";
+  function removeAttachment() {
+    setAttachment(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
   }
 
   async function send() {
@@ -114,7 +132,7 @@ export function MessageForm({ connectionStatus, usage, onCampaign, onScheduled }
           message,
           delaySeconds,
           consentConfirmed,
-          ...(image ? { image: { data: image.data, mimetype: image.mimetype, filename: image.filename } } : {}),
+          ...(attachment ? { attachment: { data: attachment.data, filename: attachment.filename } } : {}),
           ...(mode === "schedule" ? { scheduledAt: new Date(`${date}T${time}`).toISOString() } : {}),
         }),
       });
@@ -157,7 +175,7 @@ export function MessageForm({ connectionStatus, usage, onCampaign, onScheduled }
     !sending &&
     connectionStatus === "CONNECTED" &&
     recipientCount > 0 &&
-    (Boolean(message.trim()) || Boolean(image)) &&
+    (Boolean(message.trim()) || Boolean(attachment)) &&
     !hasInvalidImportedPhone &&
     delayIsValid &&
     consentConfirmed;
@@ -166,8 +184,8 @@ export function MessageForm({ connectionStatus, usage, onCampaign, onScheduled }
       ? "Connect WhatsApp first."
       : recipientCount === 0
         ? "Add at least one recipient."
-        : !message.trim() && !image
-          ? "Write a message or add an image."
+        : !message.trim() && !attachment
+          ? "Write a message or attach a file."
           : hasInvalidImportedPhone
             ? "Fix the numbers marked in red."
             : !delayIsValid
@@ -224,33 +242,53 @@ export function MessageForm({ connectionStatus, usage, onCampaign, onScheduled }
           </div>
           <p className="mt-2 text-xs text-slate-500">{RECIPIENT_NAME_TAG} is replaced with each contact&apos;s name.</p>
 
-          {image ? (
+          {attachment ? (
             <div className="mt-3 flex items-center gap-4 rounded-xl border border-slate-200 p-3">
-              {/* A local preview of the chosen file. */}
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={image.previewUrl} alt="Chosen image" className="h-16 w-16 rounded-lg object-cover" />
+              {attachment.previewUrl ? (
+                <>
+                  {/* A local preview of the chosen file. */}
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={attachment.previewUrl} alt="Chosen image" className="h-16 w-16 rounded-lg object-cover" />
+                </>
+              ) : (
+                <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-xs font-bold text-emerald-800">
+                  {attachment.label}
+                </span>
+              )}
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold">{image.filename}</p>
-                <p className="text-xs text-slate-500">Sent with the message as its caption.</p>
+                <p className="truncate text-sm font-semibold">{attachment.filename}</p>
+                <p className="text-xs text-slate-500">
+                  {formatBytes(attachment.size)} ·{" "}
+                  {attachment.kind === "image"
+                    ? "sent as a photo"
+                    : attachment.kind === "video"
+                      ? "sent as a video"
+                      : "sent as a document"}
+                  , with the message as its caption.
+                </p>
               </div>
               <button
                 type="button"
                 disabled={sending}
-                onClick={removeImage}
+                onClick={removeAttachment}
                 className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold hover:bg-slate-50"
               >
                 Remove
               </button>
             </div>
           ) : (
-            <label className="mt-3 flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 px-4 py-3 text-sm text-slate-600 hover:border-emerald-500 hover:bg-emerald-50">
-              <span className="text-lg leading-none">＋</span> Add an image <span className="text-xs text-slate-400">(optional · JPG, PNG or WebP, up to {MAX_IMAGE_BYTES / 1024 / 1024} MB)</span>
+            <label className="mt-3 flex cursor-pointer flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-xl border border-dashed border-slate-300 px-4 py-3 text-center text-sm text-slate-600 hover:border-emerald-500 hover:bg-emerald-50">
+              <span className="text-lg leading-none">＋</span> Attach a file
+              <span className="text-xs text-slate-400">
+                (optional · {ACCEPTED_SUMMARY}; images up to {formatBytes(MAX_IMAGE_BYTES)}, other files up to{" "}
+                {formatBytes(MAX_FILE_BYTES)})
+              </span>
               <input
-                ref={imageInputRef}
+                ref={fileInputRef}
                 type="file"
-                accept={ALLOWED_IMAGE_TYPES.join(",")}
+                accept={ACCEPTED_EXTENSIONS}
                 disabled={sending}
-                onChange={(event) => chooseImage(event.target.files?.[0])}
+                onChange={(event) => chooseFile(event.target.files?.[0])}
                 className="sr-only"
               />
             </label>

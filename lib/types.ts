@@ -29,8 +29,8 @@ export type SendCampaign = {
   id: string;
   message: string;
   delayMs: number;
-  /** File name of the image sent with the message, if any. */
-  imageName?: string;
+  /** File name of the file sent with the message, if any. */
+  attachmentName?: string;
   createdAt: string;
   startedAt?: string;
   completedAt?: string;
@@ -47,7 +47,7 @@ export type ScheduledCampaign = {
   recipients: Recipient[];
   message: string;
   delayMs: number;
-  imageName?: string;
+  attachmentName?: string;
   scheduledAt: string;
   createdAt: string;
   status: ScheduledCampaignStatus;

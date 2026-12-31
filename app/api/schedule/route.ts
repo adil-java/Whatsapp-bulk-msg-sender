@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getMaxRecipients, parseMessageDelayMs, requireConsent } from "@/lib/config";
-import { parseImageAttachment } from "@/lib/image-attachment";
+import { parseAttachment } from "@/lib/attachment";
 import { normalizeRecipientList } from "@/lib/recipients";
 import { parseFutureSchedule } from "@/lib/schedule-time";
 import { scheduler } from "@/lib/scheduler";
@@ -20,18 +20,18 @@ export async function POST(request: Request) {
       scheduledAt?: unknown;
       delaySeconds?: unknown;
       consentConfirmed?: unknown;
-      image?: unknown;
+      attachment?: unknown;
     };
 
     const message = typeof body.message === "string" ? body.message.trim() : "";
-    const image = parseImageAttachment(body.image);
-    if (!message && !image) throw new Error("Add a message or an image.");
+    const attachment = parseAttachment(body.attachment);
+    if (!message && !attachment) throw new Error("Add a message or an attachment.");
 
     requireConsent(body.consentConfirmed);
     const recipients = normalizeRecipientList(body.recipients, getMaxRecipients());
     const delayMs = parseMessageDelayMs(body.delaySeconds);
     const scheduledAt = parseFutureSchedule(body.scheduledAt);
-    const entry = scheduler.schedule(recipients, message, scheduledAt, delayMs, image);
+    const entry = scheduler.schedule(recipients, message, scheduledAt, delayMs, attachment);
     return NextResponse.json(entry, { status: 201 });
   } catch (error) {
     return NextResponse.json(

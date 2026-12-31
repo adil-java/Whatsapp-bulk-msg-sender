@@ -1,7 +1,7 @@
 import "server-only";
 
 import { applyCampaignEdit, type CampaignEdit } from "@/lib/campaign-edits";
-import type { ImageAttachment } from "@/lib/image-limits";
+import type { Attachment } from "@/lib/attachment-limits";
 import type { Recipient, SendCampaign } from "@/lib/types";
 import { getMessageDelayMs } from "@/lib/config";
 import { personalizeMessage } from "@/lib/message-template";
@@ -18,18 +18,18 @@ const FINISHED_CAMPAIGNS_KEPT = 20;
 class CampaignService {
   constructor(
     private readonly campaigns: Map<string, SendCampaign>,
-    // Kept apart from the campaign, so status checks do not copy the image each time.
-    private readonly images: Map<string, ImageAttachment>,
+    // Kept apart from the campaign, so status checks do not copy the attachment each time.
+    private readonly attachments: Map<string, Attachment>,
     private readonly queue: CampaignQueue,
   ) {}
 
-  start(recipients: Recipient[], message: string, delayMs: number, image?: ImageAttachment): SendCampaign {
+  start(recipients: Recipient[], message: string, delayMs: number, attachment?: Attachment): SendCampaign {
     const waiting = [...this.campaigns.values()].some((other) => other.status !== "COMPLETED");
     const campaign: SendCampaign = {
       id: crypto.randomUUID(),
       message,
       delayMs,
-      ...(image ? { imageName: image.filename } : {}),
+      ...(attachment ? { attachmentName: attachment.filename } : {}),
       createdAt: new Date().toISOString(),
       // Starts once every campaign added before it has finished.
       status: waiting ? "QUEUED" : "PROCESSING",
@@ -37,7 +37,7 @@ class CampaignService {
     };
 
     this.campaigns.set(campaign.id, campaign);
-    if (image) this.images.set(campaign.id, image);
+    if (attachment) this.attachments.set(campaign.id, attachment);
     this.queue.tail = this.queue.tail.then(() => this.process(campaign)).catch(() => undefined);
     this.prune();
     return structuredClone(campaign);
@@ -59,7 +59,7 @@ class CampaignService {
   edit(id: string, edit: CampaignEdit): SendCampaign {
     const campaign = this.campaigns.get(id);
     if (!campaign) throw new Error("Campaign not found.");
-    applyCampaignEdit(campaign, edit, this.images.has(id));
+    applyCampaignEdit(campaign, edit, this.attachments.has(id));
     return structuredClone(campaign);
   }
 
@@ -79,7 +79,7 @@ class CampaignService {
     } finally {
       // Always finish, so the next queued campaign can start.
       delete campaign.nextSendAt;
-      this.images.delete(campaign.id);
+      this.attachments.delete(campaign.id);
       campaign.status = "COMPLETED";
       campaign.completedAt = new Date().toISOString();
     }
@@ -87,7 +87,7 @@ class CampaignService {
 
   private async sendAll(campaign: SendCampaign): Promise<void> {
     const delayMs = campaign.delayMs || getMessageDelayMs();
-    const image = this.images.get(campaign.id);
+    const attachment = this.attachments.get(campaign.id);
 
     for (let index = 0; index < campaign.results.length; index += 1) {
       const result = campaign.results[index];
@@ -105,7 +105,7 @@ class CampaignService {
             await whatsapp.sendMessage(
               result.phone,
               personalizeMessage(campaign.message, result.name),
-              image,
+              attachment,
             );
           },
           (startsAt) => {
@@ -134,7 +134,7 @@ class CampaignService {
 
 const globalForCampaigns = globalThis as typeof globalThis & {
   campaignStore?: Map<string, SendCampaign>;
-  campaignImages?: Map<string, ImageAttachment>;
+  campaignAttachments?: Map<string, Attachment>;
   campaignQueue?: CampaignQueue;
 };
 
@@ -145,6 +145,6 @@ const campaignStore =
 // the current WhatsApp module, while keeping campaign results in shared state.
 export const campaigns = new CampaignService(
   campaignStore,
-  globalForCampaigns.campaignImages ?? (globalForCampaigns.campaignImages = new Map<string, ImageAttachment>()),
+  globalForCampaigns.campaignAttachments ?? (globalForCampaigns.campaignAttachments = new Map<string, Attachment>()),
   globalForCampaigns.campaignQueue ?? (globalForCampaigns.campaignQueue = { tail: Promise.resolve() }),
 );

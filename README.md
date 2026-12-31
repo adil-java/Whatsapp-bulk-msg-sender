@@ -30,7 +30,7 @@ WhatsApp Campaign links to your own WhatsApp account (the same way WhatsApp Web 
 
 - **Link with a QR code or a phone number code**, like WhatsApp Web. The login is kept, so you link once.
 - **Contacts from a CSV** (Google Contacts export or `name,phone` columns), or type numbers directly. Fix or remove numbers before sending.
-- **Personalised messages** with `{recipient name}`, plus an optional image sent with the message as its caption.
+- **Personalised messages** with `{recipient name}`, plus an optional file (image, PDF, Office document, video and more) sent with the message as its caption.
 - **Safe pacing:** a gap of 10–300 seconds between messages with random extra time, a longer rest after every batch, and a daily limit across all campaigns.
 - **Scheduling:** pick a date and time, and edit or cancel it before it starts.
 - **Campaign queue:** press Send while a campaign is still running and the new one waits its turn.
@@ -84,7 +84,16 @@ The app appears in your phone's Linked devices list as your browser and system, 
 ![The three steps of a new campaign](docs/screenshots/new-campaign.png)
 
 1. **Recipients:** click **Upload CSV**, add contacts one by one, or switch to **Type numbers**. Numbers without a country code use your own account's country.
-2. **Message:** write the text. **Insert {recipient name}** puts each contact's name in their copy. You can add a JPG, PNG or WebP image up to 5 MB.
+2. **Message:** write the text. **Insert {recipient name}** puts each contact's name in their copy. You can attach one file, sent with the message as its caption:
+
+   | Files | Sent as | Up to |
+   | --- | --- | --- |
+   | JPG, PNG, WebP | Photo | 5 MB |
+   | MP4 | Video | 16 MB |
+   | PDF, Word (DOC, DOCX), Excel (XLS, XLSX), PowerPoint (PPT, PPTX), TXT, CSV, ZIP | Document | 16 MB |
+   | MP3, M4A, OGG | Document (audio file) | 16 MB |
+
+   The app checks that each file's contents match its extension, so a renamed file of another kind is refused.
 3. **Sending:** set the gap between messages, choose **Send now** or **Schedule**, and confirm that everyone agreed to receive your messages.
 
 The button shows how many contacts the campaign has and about how long it will take. If the campaign is larger than what is left of today's limit, the app warns you first.
