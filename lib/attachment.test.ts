@@ -60,7 +60,7 @@ describe("parseAttachment", () => {
   });
 
   it("refuses a file whose contents do not match its extension", () => {
-    expect(() => parse("invoice.pdf", exe)).toThrow(/not a valid PDF/);
+    expect(() => parse("invoice.pdf", exe)).toThrow(/"invoice.pdf" is not a valid PDF file. It may be damaged, or another kind of file renamed to .pdf/);
     expect(() => parse("a.png", jpeg)).toThrow(/not a valid PNG/);
     expect(() => parse("a.docx", pdf)).toThrow(/not a valid Word/);
     expect(() => parse("a.txt", exe)).toThrow(/not a valid Text/);
@@ -74,12 +74,12 @@ describe("parseAttachment", () => {
 
   it("allows 5 MB for images and 16 MB for other files", () => {
     const image = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(MAX_IMAGE_BYTES)]).toString("base64");
-    expect(() => parse("big.jpg", image)).toThrow(/larger than 5 MB/);
+    expect(() => parse("big.jpg", image)).toThrow(/"big.jpg" is 5 MB, larger than the 5 MB limit for images/);
 
     const sixMb = Buffer.concat([Buffer.from("%PDF-"), Buffer.alloc(6 * 1024 * 1024)]).toString("base64");
     expect(parse("big.pdf", sixMb).kind).toBe("document");
     const tooBig = Buffer.concat([Buffer.from("%PDF-"), Buffer.alloc(MAX_FILE_BYTES)]).toString("base64");
-    expect(() => parse("huge.pdf", tooBig)).toThrow(/larger than 16 MB/);
+    expect(() => parse("huge.pdf", tooBig)).toThrow(/"huge.pdf" is 16 MB, larger than the 16 MB limit/);
   });
 
   it("strips folders and odd characters from the file name, keeping the extension", () => {

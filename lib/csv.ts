@@ -20,6 +20,9 @@ const PHONE_HEADERS = new Set([
   "whatsappnumber",
 ]);
 
+// The name of each contact's own file, for campaigns where everyone gets a different file.
+const FILE_HEADERS = new Set(["file", "filename", "attachment", "document", "pdf"]);
+
 function headerKey(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
@@ -72,6 +75,7 @@ export function parseRecipientCsv(content: string): CsvParseResult {
     .map((header, index) => ({ header, index }))
     .filter(({ header }) => PHONE_HEADERS.has(header) || /^phone\d+value$/.test(header))
     .map(({ index }) => index);
+  const fileIndex = headers.findIndex((header) => FILE_HEADERS.has(header));
   const hasNameColumn = nameIndex !== -1 || givenNameIndex !== -1 || familyNameIndex !== -1;
   if (!hasNameColumn || phoneIndexes.length === 0) {
     throw new Error(
@@ -88,6 +92,7 @@ export function parseRecipientCsv(content: string): CsvParseResult {
       .map((columnIndex) => rows[index][columnIndex]?.trim() ?? "")
       .filter(Boolean);
     const name = fullName || nameParts.join(" ");
+    const file = fileIndex === -1 ? "" : rows[index][fileIndex]?.trim() ?? "";
     const phoneValues = phoneIndexes.flatMap((phoneIndex) =>
       (rows[index][phoneIndex]?.trim() ?? "")
         .split(/\s*:::\s*/)
@@ -105,7 +110,7 @@ export function parseRecipientCsv(content: string): CsvParseResult {
         const phone = normalizePhoneNumber(phoneValue);
         const existing = recipients.get(phone);
         if (!existing || (!existing.name && name)) {
-          recipients.set(phone, { phone, ...(name ? { name } : {}) });
+          recipients.set(phone, { phone, ...(name ? { name } : {}), ...(file ? { file } : {}) });
         }
       } catch (error) {
         errors.push(`Row ${index + 1}: ${error instanceof Error ? error.message : String(error)}`);

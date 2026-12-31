@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DailyLimitError, SendPacer, SkippedSend, type PacerLimits } from "./send-pacer";
 
 function setup(limits: Partial<PacerLimits> = {}, random = () => 0.5) {
@@ -94,5 +94,24 @@ describe("SendPacer", () => {
     const { send } = setup({ dailyLimit: 1 }, () => 0);
     await expect(send(10_000, true)).rejects.toThrow("failed");
     await expect(send()).resolves.toBeUndefined();
+  });
+});
+
+describe("contacts with several files", () => {
+  it("counts every file towards the daily limit", async () => {
+    const pacer = new SendPacer({ limits: () => ({ batchSize: 100, batchPauseMs: 1000, dailyLimit: 5 }), sleep: async () => undefined });
+    await pacer.run(0, async () => undefined, undefined, 3);
+    expect(pacer.sentInLastDay()).toBe(3);
+  });
+
+  it("refuses a contact whose files do not all fit in today's limit", async () => {
+    const pacer = new SendPacer({ limits: () => ({ batchSize: 100, batchPauseMs: 1000, dailyLimit: 5 }), sleep: async () => undefined });
+    await pacer.run(0, async () => undefined, undefined, 3);
+    const task = vi.fn(async () => undefined);
+    await expect(pacer.run(0, task, undefined, 3)).rejects.toThrow(/needs 3 messages \(one per file\)/);
+    expect(task).not.toHaveBeenCalled();
+    expect(pacer.sentInLastDay()).toBe(3);
+    await pacer.run(0, async () => undefined, undefined, 2);
+    expect(pacer.sentInLastDay()).toBe(5);
   });
 });

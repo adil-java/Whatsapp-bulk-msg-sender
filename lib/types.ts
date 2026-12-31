@@ -13,11 +13,18 @@ export type MessageState = "PENDING" | "SENDING" | "SENT" | "FAILED" | "SKIPPED"
 export type Recipient = {
   phone: string;
   name?: string;
+  /** From the CSV's file column: the name of this contact's own file. */
+  file?: string;
+  /** This contact's own file, once uploaded. */
+  fileId?: string;
 };
 
 export type MessageResult = {
   phone: string;
   name?: string;
+  /** This contact's own file, sent before the shared files. */
+  fileId?: string;
+  fileName?: string;
   status: MessageState;
   error?: string;
 };
@@ -29,8 +36,10 @@ export type SendCampaign = {
   id: string;
   message: string;
   delayMs: number;
-  /** File name of the file sent with the message, if any. */
-  attachmentName?: string;
+  /** Names of the files every contact gets. */
+  files?: string[];
+  /** Every contact also gets their own file. */
+  personalFiles?: boolean;
   createdAt: string;
   startedAt?: string;
   completedAt?: string;
@@ -47,7 +56,8 @@ export type ScheduledCampaign = {
   recipients: Recipient[];
   message: string;
   delayMs: number;
-  attachmentName?: string;
+  files?: string[];
+  personalFiles?: boolean;
   scheduledAt: string;
   createdAt: string;
   status: ScheduledCampaignStatus;

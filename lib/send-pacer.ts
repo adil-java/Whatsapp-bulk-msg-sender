@@ -21,9 +21,12 @@ export class DailyLimitError extends Error {
   constructor(
     readonly limit: number,
     readonly availableAt: Date,
+    readonly needed = 1,
   ) {
     super(
-      `Not sent: the daily safety limit of ${limit} messages was reached. Sending can resume after ${availableAt.toLocaleString()}.`,
+      needed > 1
+        ? `Not sent: this contact needs ${needed} messages (one per file), which would pass the daily safety limit of ${limit} messages. Sending can resume after ${availableAt.toLocaleString()}.`
+        : `Not sent: the daily safety limit of ${limit} messages was reached. Sending can resume after ${availableAt.toLocaleString()}.`,
     );
     this.name = "DailyLimitError";
   }
@@ -64,10 +67,16 @@ export class SendPacer {
 
   /**
    * Queues a send. `onWait` receives the time the send is due to start, so the
-   * caller can show it; `task` runs once the gap has passed.
+   * caller can show it; `task` runs once the gap has passed. `messages` is how
+   * many WhatsApp messages the task sends (one per file), for the daily limit.
    */
-  run<T>(minDelayMs: number, task: () => Promise<T>, onWait?: (startsAt: Date) => void): Promise<T> {
-    const turn = this.queue.then(() => this.take(minDelayMs, task, onWait));
+  run<T>(
+    minDelayMs: number,
+    task: () => Promise<T>,
+    onWait?: (startsAt: Date) => void,
+    messages = 1,
+  ): Promise<T> {
+    const turn = this.queue.then(() => this.take(minDelayMs, task, onWait, messages));
     this.queue = turn.catch(() => undefined);
     return turn;
   }
@@ -81,12 +90,15 @@ export class SendPacer {
     minDelayMs: number,
     task: () => Promise<T>,
     onWait?: (startsAt: Date) => void,
+    messages = 1,
   ): Promise<T> {
     const { batchSize, batchPauseMs, dailyLimit } = this.options.limits();
 
     this.prune();
-    if (this.sentAt.length >= dailyLimit) {
-      throw new DailyLimitError(dailyLimit, new Date(this.sentAt[0] + DAY_MS));
+    // All of a contact's messages must fit, so nobody gets only some of their files.
+    if (this.sentAt.length + messages > dailyLimit) {
+      const freeAt = this.sentAt[Math.max(0, this.sentAt.length + messages - dailyLimit - 1)] ?? this.now();
+      throw new DailyLimitError(dailyLimit, new Date(freeAt + DAY_MS), messages);
     }
 
     if (this.lastAttemptAt > 0) {
@@ -110,7 +122,7 @@ export class SendPacer {
     let skipped = false;
     try {
       const result = await task();
-      this.sentAt.push(this.now());
+      for (let sent = 0; sent < messages; sent += 1) this.sentAt.push(this.now());
       this.options.onHistoryChange?.([...this.sentAt]);
       return result;
     } catch (error) {

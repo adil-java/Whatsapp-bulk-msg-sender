@@ -40,6 +40,8 @@ export const FILE_TYPES: Record<string, FileType> = {
 };
 
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+/** Files every contact gets; each is its own WhatsApp message. */
+export const MAX_SHARED_FILES = 5;
 /** WhatsApp's own limit for videos; also used for documents, which are held in memory per campaign. */
 export const MAX_FILE_BYTES = 16 * 1024 * 1024;
 
@@ -69,6 +71,15 @@ export type Attachment = {
   filename: string;
   kind: AttachmentKind;
 };
+
+/** For lists: "a personal file for each contact · price.pdf, menu.jpg". */
+export function describeCampaignFiles(campaign: { files?: string[]; personalFiles?: boolean }): string {
+  const parts = [
+    ...(campaign.personalFiles ? ["a personal file for each contact"] : []),
+    ...(campaign.files?.length ? [campaign.files.join(", ")] : []),
+  ];
+  return parts.length > 0 ? `With ${parts.join(" + ")}` : "";
+}
 
 export function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;

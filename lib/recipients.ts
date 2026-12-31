@@ -17,7 +17,7 @@ export function normalizeRecipientList(value: unknown, maximum: number): Recipie
       throw new Error(`Recipient ${index + 1} must contain a phone number.`);
     }
 
-    const candidate = entry as { phone?: unknown; name?: unknown };
+    const candidate = entry as { phone?: unknown; name?: unknown; fileId?: unknown };
     if (typeof candidate.phone !== "string") {
       throw new Error(`Recipient ${index + 1} must contain a phone number.`);
     }
@@ -25,10 +25,15 @@ export function normalizeRecipientList(value: unknown, maximum: number): Recipie
       throw new Error(`Recipient ${index + 1} has an invalid name.`);
     }
 
+    if (candidate.fileId !== undefined && typeof candidate.fileId !== "string") {
+      throw new Error(`Contact ${index + 1}'s personal file could not be read. Choose the files again.`);
+    }
+
     const name = candidate.name?.trim();
     return {
       phone: normalizePhoneNumber(candidate.phone),
       ...(name ? { name } : {}),
+      ...(candidate.fileId ? { fileId: candidate.fileId } : {}),
     };
   });
 

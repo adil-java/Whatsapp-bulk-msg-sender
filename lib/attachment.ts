@@ -1,4 +1,4 @@
-import { fileTypeOf, maxBytesFor, extensionOf, type Attachment } from "./attachment-limits";
+import { extensionOf, fileTypeOf, formatBytes, maxBytesFor, type Attachment } from "./attachment-limits";
 
 const ZIP = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
 const OLE = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
@@ -72,15 +72,25 @@ export function parseAttachment(value: unknown): Attachment | undefined {
   const { data, filename } = value as Record<string, unknown>;
   const name = typeof filename === "string" ? cleanFilename(filename) : "";
   const type = fileTypeOf(name);
-  if (!type) throw new Error("This kind of file cannot be sent. Choose an image, PDF, Office file, text, ZIP, MP4 or audio file.");
-  if (typeof data !== "string" || !data) throw new Error("The file could not be read.");
+  // Every message names the file, so with many personal files it is clear which one.
+  const label = name ? `"${name}"` : "The file";
+  if (!type) {
+    throw new Error(
+      `${label} cannot be sent: this kind of file is not supported. Choose an image, PDF, Word, Excel, PowerPoint, text, CSV, ZIP, MP4 or audio file.`,
+    );
+  }
+  if (typeof data !== "string" || !data) throw new Error(`${label} could not be read. Choose it again.`);
 
   const bytes = Buffer.from(data, "base64");
-  if (bytes.length === 0) throw new Error("The file is empty.");
+  if (bytes.length === 0) throw new Error(`${label} is empty.`);
   const limit = maxBytesFor(type.kind);
-  if (bytes.length > limit) throw new Error(`The file is larger than ${limit / 1024 / 1024} MB.`);
+  if (bytes.length > limit) {
+    throw new Error(`${label} is ${formatBytes(bytes.length)}, larger than the ${formatBytes(limit)} limit for ${type.kind === "image" ? "images" : "this kind of file"}.`);
+  }
   if (!matchesContents(bytes, extensionOf(name))) {
-    throw new Error(`The file is not a valid ${type.label} file. Check that it is not renamed or damaged.`);
+    throw new Error(
+      `${label} is not a valid ${type.label} file. It may be damaged, or another kind of file renamed to .${extensionOf(name)}.`,
+    );
   }
 
   // Re-encode, so only the decoded bytes are kept.
