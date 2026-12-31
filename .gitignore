@@ -13,3 +13,4 @@ npm-debug.log*
 
 # Desktop app build output
 dist-desktop/
+dist-1.0.8/

@@ -30,7 +30,7 @@ WhatsApp Campaign links to your own WhatsApp account (the same way WhatsApp Web 
 
 - **Link with a QR code or a phone number code**, like WhatsApp Web. The login is kept, so you link once.
 - **Contacts from a CSV** (Google Contacts export or `name,phone` columns), or type numbers directly. Fix or remove numbers before sending.
-- **Personalised messages** with `{recipient name}`, plus an optional file (image, PDF, Office document, video and more) sent with the message as its caption.
+- **Personalised messages** with `{recipient name}`, plus up to 5 files for everyone (image, PDF, Office document, video and more) and an optional personal file for each contact, such as their own invoice or certificate.
 - **Safe pacing:** a gap of 10–300 seconds between messages with random extra time, a longer rest after every batch, and a daily limit across all campaigns.
 - **Scheduling:** pick a date and time, and edit or cancel it before it starts.
 - **Campaign queue:** press Send while a campaign is still running and the new one waits its turn.
@@ -84,7 +84,7 @@ The app appears in your phone's Linked devices list as your browser and system, 
 ![The three steps of a new campaign](docs/screenshots/new-campaign.png)
 
 1. **Recipients:** click **Upload CSV**, add contacts one by one, or switch to **Type numbers**. Numbers without a country code use your own account's country.
-2. **Message:** write the text. **Insert {recipient name}** puts each contact's name in their copy. You can attach one file, sent with the message as its caption:
+2. **Message:** write the text. **Insert {recipient name}** puts each contact's name in their copy. Under **Files** you can add up to 5 files for everyone. The message goes as the caption of the first file:
 
    | Files | Sent as | Up to |
    | --- | --- | --- |
@@ -94,6 +94,16 @@ The app appears in your phone's Linked devices list as your browser and system, 
    | MP3, M4A, OGG | Document (audio file) | 16 MB |
 
    The app checks that each file's contents match its extension, so a renamed file of another kind is refused.
+
+   **A personal file for each contact:** tick the box and choose the folder (or the files) holding each contact's own file. The app matches them in this order:
+
+   1. the file named in the contact's `file` column in the CSV, for example `invoice-ali.pdf`;
+   2. the contact's phone number in the file name, for example `923001234567.pdf` or `03001234567.pdf`;
+   3. the contact's name as the file name, for example `Ali Khan.pdf` or `ali_khan.pdf`.
+
+   Before you send, the app shows how many contacts have their file, who gets which file, and any problem marked ✗: a contact with no file, with several possible files, or sharing a file with another contact. Fix the file names or remove those contacts first. The personal file goes before the files for everyone.
+
+   Every file is sent as its own WhatsApp message, so a contact with 3 files counts as 3 messages towards the daily limit.
 3. **Sending:** set the gap between messages, choose **Send now** or **Schedule**, and confirm that everyone agreed to receive your messages.
 
 The button shows how many contacts the campaign has and about how long it will take. If the campaign is larger than what is left of today's limit, the app warns you first.
@@ -101,10 +111,12 @@ The button shows how many contacts the campaign has and about how long it will t
 CSV example:
 
 ```csv
-name,phone
-Ali Khan,03001234567
-Sara Ahmed,+92 312-1234567
+name,phone,file
+Ali Khan,03001234567,invoice-ali.pdf
+Sara Ahmed,+92 312-1234567,invoice-sara.pdf
 ```
+
+The `file` column is optional (`filename`, `attachment` and `document` also work).
 
 The importer also reads Google Contacts exports (`First Name`, `Last Name`, `Phone 1 - Value`, …) and common spreadsheet formats such as `9.23001234567E+11`.
 
