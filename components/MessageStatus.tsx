@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { CampaignEdit } from "@/lib/campaign-edits";
 import type { MessageState, SendCampaign } from "@/lib/types";
+import { describeCampaignFiles } from "@/lib/attachment-limits";
 
 type Filter = "ALL" | "PENDING" | "SENT" | "FAILED" | "SKIPPED";
 const filters: { value: Filter; label: string }[] = [
@@ -104,7 +105,7 @@ export function MessageStatus({ campaign, onChanged }: MessageStatusProps) {
           </p>
           <p className="mt-0.5 text-sm text-slate-500">
             {summary}
-            {campaign.attachmentName ? ` · With file: ${campaign.attachmentName}` : ""}
+            {describeCampaignFiles(campaign) ? ` · ${describeCampaignFiles(campaign)}` : ""}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -227,6 +228,7 @@ export function MessageStatus({ campaign, onChanged }: MessageStatusProps) {
                 <div>
                   {result.name && <p className="text-sm font-semibold text-slate-800">{result.name}</p>}
                   <p className="font-mono text-sm">{result.phone}</p>
+                  {result.fileName && <p className="truncate text-xs text-slate-500">File: {result.fileName}</p>}
                   {result.error && <p className="mt-1 text-xs text-red-700">{result.error}</p>}
                 </div>
               )}

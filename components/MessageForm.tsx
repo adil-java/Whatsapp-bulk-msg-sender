@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { RecipientInput } from "@/components/RecipientInput";
 import {
   DEFAULT_MESSAGE_DELAY_SECONDS,
@@ -8,16 +8,8 @@ import {
   MIN_MESSAGE_DELAY_SECONDS,
 } from "@/lib/config";
 import { estimateCampaignMs, formatDuration, type SendingUsage } from "@/lib/estimate";
-import {
-  ACCEPTED_EXTENSIONS,
-  ACCEPTED_SUMMARY,
-  MAX_FILE_BYTES,
-  MAX_IMAGE_BYTES,
-  fileTypeOf,
-  formatBytes,
-  maxBytesFor,
-  type Attachment,
-} from "@/lib/attachment-limits";
+import { CampaignFiles } from "@/components/CampaignFiles";
+import { matchRecipientFiles } from "@/lib/file-matching";
 import { RECIPIENT_NAME_TAG } from "@/lib/message-template";
 import { normalizePhoneNumber } from "@/lib/phone";
 import type { Recipient, SendCampaign, WhatsAppStatus } from "@/lib/types";
@@ -52,10 +44,10 @@ export function MessageForm({ connectionStatus, usage, onCampaign, onScheduled }
   const [time, setTime] = useState("");
   const [delaySeconds, setDelaySeconds] = useState(DEFAULT_MESSAGE_DELAY_SECONDS);
   const [consentConfirmed, setConsentConfirmed] = useState(false);
-  const [attachment, setAttachment] = useState<(Attachment & { previewUrl?: string; size: number; label: string }) | null>(
-    null,
-  );
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [sharedFiles, setSharedFiles] = useState<File[]>([]);
+  const [personalOn, setPersonalOn] = useState(false);
+  const [personalFiles, setPersonalFiles] = useState<File[]>([]);
+  const [progress, setProgress] = useState<string | null>(null);
   const delayIsValid =
     Number.isInteger(delaySeconds) &&
     delaySeconds >= MIN_MESSAGE_DELAY_SECONDS &&
@@ -79,65 +71,100 @@ export function MessageForm({ connectionStatus, usage, onCampaign, onScheduled }
     }
   });
 
-  function chooseFile(file: File | undefined) {
-    if (!file) return;
-    const type = fileTypeOf(file.name);
-    if (!type) {
-      setFeedback(`This kind of file cannot be sent. Choose ${ACCEPTED_SUMMARY}.`);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-      return;
-    }
-    const limit = maxBytesFor(type.kind);
-    if (file.size > limit) {
-      setFeedback(`${type.kind === "image" ? "Images" : "Files"} must be ${formatBytes(limit)} or smaller; this one is ${formatBytes(file.size)}.`);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = String(reader.result);
-      setAttachment({
-        data: dataUrl.slice(dataUrl.indexOf(",") + 1),
-        mimetype: type.mimetype,
-        filename: file.name,
-        kind: type.kind,
-        size: file.size,
-        label: type.label,
-        ...(type.kind === "image" ? { previewUrl: dataUrl } : {}),
-      });
-      setFeedback(null);
-    };
-    reader.onerror = () => setFeedback("The file could not be read.");
-    reader.readAsDataURL(file);
-  }
+  // The contacts as they will be sent, for matching their personal files.
+  const recipientList = useMemo<Recipient[]>(() => {
+    const list: Recipient[] =
+      importedRecipients.length > 0
+        ? importedRecipients
+        : recipients.split(/[\n,]+/).map((value) => value.trim()).filter(Boolean).map((phone) => ({ phone }));
+    return list.map((recipient) => {
+      try {
+        return { ...recipient, phone: normalizePhoneNumber(recipient.phone) };
+      } catch {
+        return recipient;
+      }
+    });
+  }, [importedRecipients, recipients]);
+  const matching = useMemo(
+    () =>
+      personalOn && personalFiles.length > 0
+        ? matchRecipientFiles(recipientList, personalFiles.map((file) => file.name))
+        : null,
+    [personalOn, personalFiles, recipientList],
+  );
+  const unmatchedCount = matching ? matching.matches.filter((match) => "problem" in match).length : 0;
+  const personalReady = !personalOn || (matching !== null && unmatchedCount === 0);
+  const hasContent = Boolean(message.trim()) || sharedFiles.length > 0 || (personalOn && personalFiles.length > 0);
+  // Each file is its own WhatsApp message, and counts towards the daily limit.
+  const messagesPerContact = Math.max((personalOn ? 1 : 0) + sharedFiles.length, 1);
+  const totalMessages = recipientCount * messagesPerContact;
 
-  function removeAttachment() {
-    setAttachment(null);
-    if (fileInputRef.current) fileInputRef.current.value = "";
+  /** Uploads one file; the campaign then refers to it by id. */
+  async function upload(file: File): Promise<string> {
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error(`"${file.name}" could not be read from your computer. Choose it again.`));
+      reader.readAsDataURL(file);
+    });
+    let response: Response;
+    try {
+      response = await fetch("/api/files", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename: file.name, data: dataUrl.slice(dataUrl.indexOf(",") + 1) }),
+      });
+    } catch {
+      throw new Error(`"${file.name}" could not be uploaded: the app did not answer. Try again.`);
+    }
+    const data = (await response.json().catch(() => ({}))) as { id?: string; error?: string };
+    if (!response.ok || !data.id) throw new Error(data.error ?? `"${file.name}" could not be uploaded. Try again.`);
+    return data.id;
   }
 
   async function send() {
     setSending(true);
     setFeedback(null);
+    const uploaded: string[] = [];
+    let started = false;
     try {
       if (mode === "schedule" && (!date || !time)) throw new Error("Choose a future date and time.");
+
+      // Upload every file first; only then is the campaign created.
+      const personalByContact = new Map<number, number>();
+      for (const match of matching?.matches ?? []) if ("file" in match) personalByContact.set(match.recipient, match.file);
+      const toUpload = [...sharedFiles, ...[...personalByContact.values()].map((index) => personalFiles[index])];
+      const ids: string[] = [];
+      for (const [index, file] of toUpload.entries()) {
+        setProgress(`Uploading files: ${index + 1} of ${toUpload.length} (${file.name})`);
+        const id = await upload(file);
+        uploaded.push(id);
+        ids.push(id);
+      }
+      setProgress(null);
+      const sharedIds = ids.slice(0, sharedFiles.length);
+      const personalIds = new Map([...personalByContact.keys()].map((contact, index) => [contact, ids[sharedFiles.length + index]]));
+
       const endpoint = mode === "now" ? "/api/send" : "/api/schedule";
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          recipients: importedRecipients.length > 0
-            ? importedRecipients
-            : recipients.split(/[\n,]+/).map((value) => value.trim()).filter(Boolean),
+          recipients: recipientList.map((recipient, index) => ({
+            phone: recipient.phone,
+            ...(recipient.name ? { name: recipient.name } : {}),
+            ...(personalIds.has(index) ? { fileId: personalIds.get(index) } : {}),
+          })),
           message,
           delaySeconds,
           consentConfirmed,
-          ...(attachment ? { attachment: { data: attachment.data, filename: attachment.filename } } : {}),
+          files: sharedIds,
           ...(mode === "schedule" ? { scheduledAt: new Date(`${date}T${time}`).toISOString() } : {}),
         }),
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error ?? "Message failed.");
+      const data = await response.json().catch(() => ({ error: "The app did not answer. Check the campaign list before trying again." }));
+      if (!response.ok) throw new Error(data.error ?? "The campaign could not be started.");
+      started = true;
       if (mode === "now") {
         const campaign = data as SendCampaign;
         onCampaign(campaign);
@@ -152,7 +179,12 @@ export function MessageForm({ connectionStatus, usage, onCampaign, onScheduled }
       }
     } catch (error) {
       setFeedback(error instanceof Error ? error.message : String(error));
+      // Files of a campaign that did not start would otherwise wait until the app restarts.
+      if (!started) {
+        for (const id of uploaded) void fetch(`/api/files/${id}`, { method: "DELETE" }).catch(() => undefined);
+      }
     } finally {
+      setProgress(null);
       setSending(false);
     }
   }
@@ -175,7 +207,8 @@ export function MessageForm({ connectionStatus, usage, onCampaign, onScheduled }
     !sending &&
     connectionStatus === "CONNECTED" &&
     recipientCount > 0 &&
-    (Boolean(message.trim()) || Boolean(attachment)) &&
+    hasContent &&
+    personalReady &&
     !hasInvalidImportedPhone &&
     delayIsValid &&
     consentConfirmed;
@@ -184,8 +217,12 @@ export function MessageForm({ connectionStatus, usage, onCampaign, onScheduled }
       ? "Connect WhatsApp first."
       : recipientCount === 0
         ? "Add at least one recipient."
-        : !message.trim() && !attachment
-          ? "Write a message or attach a file."
+        : !hasContent
+          ? "Write a message or add a file."
+          : personalOn && personalFiles.length === 0
+            ? "Choose the folder or files with each contact's personal file."
+            : !personalReady
+              ? `${unmatchedCount} contact${unmatchedCount === 1 ? "" : "s"} without a clear personal file (marked ✗ under Files). Fix the file names, or remove ${unmatchedCount === 1 ? "that contact" : "those contacts"}.`
           : hasInvalidImportedPhone
             ? "Fix the numbers marked in red."
             : !delayIsValid
@@ -242,57 +279,17 @@ export function MessageForm({ connectionStatus, usage, onCampaign, onScheduled }
           </div>
           <p className="mt-2 text-xs text-slate-500">{RECIPIENT_NAME_TAG} is replaced with each contact&apos;s name.</p>
 
-          {attachment ? (
-            <div className="mt-3 flex items-center gap-4 rounded-xl border border-slate-200 p-3">
-              {attachment.previewUrl ? (
-                <>
-                  {/* A local preview of the chosen file. */}
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={attachment.previewUrl} alt="Chosen image" className="h-16 w-16 rounded-lg object-cover" />
-                </>
-              ) : (
-                <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-xs font-bold text-emerald-800">
-                  {attachment.label}
-                </span>
-              )}
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold">{attachment.filename}</p>
-                <p className="text-xs text-slate-500">
-                  {formatBytes(attachment.size)} ·{" "}
-                  {attachment.kind === "image"
-                    ? "sent as a photo"
-                    : attachment.kind === "video"
-                      ? "sent as a video"
-                      : "sent as a document"}
-                  , with the message as its caption.
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={sending}
-                onClick={removeAttachment}
-                className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold hover:bg-slate-50"
-              >
-                Remove
-              </button>
-            </div>
-          ) : (
-            <label className="mt-3 flex cursor-pointer flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-xl border border-dashed border-slate-300 px-4 py-3 text-center text-sm text-slate-600 hover:border-emerald-500 hover:bg-emerald-50">
-              <span className="text-lg leading-none">＋</span> Attach a file
-              <span className="text-xs text-slate-400">
-                (optional · {ACCEPTED_SUMMARY}; images up to {formatBytes(MAX_IMAGE_BYTES)}, other files up to{" "}
-                {formatBytes(MAX_FILE_BYTES)})
-              </span>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept={ACCEPTED_EXTENSIONS}
-                disabled={sending}
-                onChange={(event) => chooseFile(event.target.files?.[0])}
-                className="sr-only"
-              />
-            </label>
-          )}
+          <CampaignFiles
+            sharedFiles={sharedFiles}
+            onSharedFiles={setSharedFiles}
+            personalOn={personalOn}
+            onPersonalOn={setPersonalOn}
+            personalFiles={personalFiles}
+            onPersonalFiles={setPersonalFiles}
+            recipients={recipientList}
+            matching={matching}
+            disabled={sending}
+          />
         </Step>
 
         <Step number={3} title="Sending">
@@ -341,10 +338,11 @@ export function MessageForm({ connectionStatus, usage, onCampaign, onScheduled }
               <label className="text-sm font-medium text-slate-700">Time<input type="time" value={time} onChange={(event) => setTime(event.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 font-normal" /></label>
             </div>
           )}
-          {remainingToday !== null && recipientCount > remainingToday && (
+          {remainingToday !== null && totalMessages > remainingToday && (
             <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-              Only {remainingToday} more message{remainingToday === 1 ? "" : "s"} can go out in the next 24 hours (daily limit {usage?.dailyLimit}).
-              The rest will be marked failed; send them tomorrow.
+              This campaign is {totalMessages} message{totalMessages === 1 ? "" : "s"}
+              {messagesPerContact > 1 ? ` (${messagesPerContact} per contact, one per file)` : ""}, but only {remainingToday} more can go
+              out in the next 24 hours (daily limit {usage?.dailyLimit}). The rest will be marked failed; send them tomorrow.
             </p>
           )}
           <label className="mt-4 flex items-start gap-2.5 rounded-xl bg-slate-50 p-3 text-sm">
@@ -360,6 +358,7 @@ export function MessageForm({ connectionStatus, usage, onCampaign, onScheduled }
         </Step>
       </div>
 
+      {progress && <p className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{progress}</p>}
       {feedback && <p className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">{feedback}</p>}
       <button
         onClick={() => void send()}

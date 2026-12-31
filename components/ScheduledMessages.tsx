@@ -3,6 +3,7 @@
 import { format } from "date-fns";
 import { useCallback, useEffect, useState } from "react";
 import type { ScheduledCampaign } from "@/lib/types";
+import { describeCampaignFiles } from "@/lib/attachment-limits";
 
 export function ScheduledMessages({ refreshToken }: { refreshToken: number }) {
   const [schedules, setSchedules] = useState<ScheduledCampaign[]>([]);
@@ -94,7 +95,7 @@ export function ScheduledMessages({ refreshToken }: { refreshToken: number }) {
             <article key={entry.id} className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-100 p-4">
               <div className="min-w-0">
                 <p className="truncate font-semibold">{entry.message.split("\n")[0] || "(file only)"}</p>
-                {entry.attachmentName && <p className="mt-1 truncate text-xs text-slate-500">With file: {entry.attachmentName}</p>}
+                {describeCampaignFiles(entry) && <p className="mt-1 truncate text-xs text-slate-500">{describeCampaignFiles(entry)}</p>}
                 <p className="mt-1 text-sm text-slate-500">{format(new Date(entry.scheduledAt), "dd MMM yyyy — hh:mm a")} · {entry.recipients.length} recipient{entry.recipients.length === 1 ? "" : "s"}</p>
                 {entry.status === "QUEUED" && <p className="mt-1 text-xs text-amber-700">Due, waiting for the campaign before it to finish.</p>}
                 {entry.status !== "SCHEDULED" && <p className="mt-1 text-xs text-slate-500">{sent}/{entry.recipients.length} sent</p>}
